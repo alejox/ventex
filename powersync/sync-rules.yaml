@@ -1,0 +1,36 @@
+# Reglas de sincronización de PowerSync — prueba técnica (etapa E1).
+# Plan: odd/tasks/apps-nativas-offline.md
+#
+# Cada equipo baja SOLO los datos de los negocios donde su usuario tiene una
+# membresía activa (`workspace_memberships`, la misma tabla que usa
+# `get_effective_user_id()`). `request.user_id()` es el `sub` del JWT de
+# Supabase = `auth.uid()`. Un trabajador NO es el negocio: por eso se resuelve
+# por membresía y no por `user_id = request.user_id()`.
+#
+# Columnas: espejo de lo que la app ya lee por PostgREST. `products.purchase_price`
+# NO se sincroniza (sin GRANT de SELECT para `authenticated`; el costo se pide
+# por `get_product_costs`). Si se agrega una columna, que sea una que el usuario
+# ya pueda leer hoy.
+
+bucket_definitions:
+  workspace_catalog:
+    parameters: >
+      SELECT workspace_id FROM workspace_memberships
+      WHERE auth_user_id = request.user_id() AND status = 'active'
+    data:
+      - >
+        SELECT id, created_at, updated_at, user_id, name, sku, barcode, price,
+               package_price, stock_level, image_url, status, category_id, unit,
+               distributor_id, minimum_stock, icon, has_commission,
+               commission_type, commission_value, units_per_package,
+               tracks_stock, open_price, allows_fractions, is_ingredient,
+               content_qty, content_unit, icui_applies, tax_rate, show_on_site
+        FROM products
+        WHERE user_id = bucket.workspace_id
+      - >
+        SELECT id, user_id, full_name, email, phone, identification, doc_type,
+               tax_exempt, credit_balance, credit_limit, credit_alert,
+               credit_alert_note, haircut_count, haircuts_since_reward,
+               loyalty_points, created_at
+        FROM customers
+        WHERE user_id = bucket.workspace_id
