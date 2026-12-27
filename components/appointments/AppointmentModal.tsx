@@ -757,6 +757,7 @@ function AppointmentModalBody({
           {/* Servicio + profesional */}
           <FormSection icon={<Scissors size={14} />} title="Servicio y profesional">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
               <Select
                 label="Servicio"
                 value={form.service_id || ""}
@@ -770,6 +771,16 @@ function AppointmentModalBody({
                     </option>
                   ))}
                 </Select>
+                {activeServices.length === 0 && (
+                  <p className="mt-1.5 text-xs text-on-surface-variant">
+                    Aún no tienes servicios.{" "}
+                    <Link href="/dashboard/inventory/product?type=servicio" onClick={onClose} className="font-semibold text-primary underline">
+                      Crea tu primer servicio
+                    </Link>{" "}
+                    para elegirlo aquí, o personaliza el título de la cita.
+                  </p>
+                )}
+              </div>
               {lockedStaffId ? (
                 <Select label="Profesional" value={lockedStaffId} disabled onChange={() => {}}>
                   <option value={lockedStaffId}>{staff.find((m) => m.id === lockedStaffId)?.full_name ?? "Tú"}</option>

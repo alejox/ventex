@@ -26,6 +26,8 @@ export interface GettingStartedFacts {
   paymentMethodsConfigured: boolean;
   sitePublished: boolean;
   hasSale: boolean;
+  /** Agendó al menos una cita. Opcional para no romper a quien arma los hechos a mano. */
+  hasAppointment?: boolean;
 }
 
 export type GettingStartedStepId =
@@ -34,6 +36,7 @@ export type GettingStartedStepId =
   | "catalog"
   | "payments"
   | "staff"
+  | "first-appointment"
   | "first-sale"
   | "site";
 
@@ -151,6 +154,20 @@ export function gettingStartedSteps(
           : "Para asignarles citas y calcular sus comisiones.",
       href: "/dashboard/staff",
       done: facts.hasStaff || staffManuallyDone,
+      optional: true,
+    });
+  }
+
+  // La agenda es lo primero que promete la página de entrada a un salón, y el
+  // checklist no la nombraba. Es OPCIONAL a propósito: sumarla como obligatoria
+  // le reabriría el checklist a todo negocio que ya lo había completado.
+  if (nav.has("calendar")) {
+    steps.push({
+      id: "first-appointment",
+      label: "Agenda tu primera cita",
+      hint: "Desde el calendario: cliente, servicio y hora.",
+      href: "/dashboard/calendar",
+      done: facts.hasAppointment ?? false,
       optional: true,
     });
   }

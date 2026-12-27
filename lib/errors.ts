@@ -59,6 +59,30 @@ export function authMessage(e: unknown): string {
     return "No pudimos conectar con el servidor. Revisa tu conexión.";
   }
 
+  // Los errores de entrar y registrarse. Son los que más ve alguien nuevo y
+  // GoTrue los manda en inglés; sin esto llegaban crudos a la pantalla.
+  if (code === "invalid_credentials" || /invalid login credentials/i.test(raw)) {
+    return "El correo o la contraseña no coinciden. Revísalos e intenta de nuevo.";
+  }
+  if (code === "email_not_confirmed" || /email not confirmed/i.test(raw)) {
+    return "Aún no confirmas tu correo. Abre el mensaje que te enviamos y toca el enlace para entrar.";
+  }
+  if (code === "user_already_exists" || code === "email_exists" || /already registered|already been registered/i.test(raw)) {
+    return "Ya existe una cuenta con ese correo. Inicia sesión o recupera tu contraseña.";
+  }
+  if (code === "user_banned" || /user is banned/i.test(raw)) {
+    return "Esta cuenta está desactivada. Escríbenos por soporte para revisarla.";
+  }
+  if (code === "signup_disabled" || /signups? not allowed|signup is disabled/i.test(raw)) {
+    return "El registro no está disponible en este momento. Intenta más tarde.";
+  }
+  if (code === "validation_failed" || code === "email_address_invalid" || /unable to validate email|email address .* is invalid|invalid format/i.test(raw)) {
+    return "Ese correo no parece válido. Revísalo e intenta de nuevo.";
+  }
+  if (code === "over_request_rate_limit" || /rate limit|too many requests/i.test(raw)) {
+    return "Hiciste muchos intentos seguidos. Espera un momento e intenta de nuevo.";
+  }
+
   return toMessage(e);
 }
 
