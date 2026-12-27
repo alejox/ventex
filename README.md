@@ -4,7 +4,7 @@ Plataforma multi-tenant de gestión de negocio (POS) con interfaz en español. R
 
 **Stack:** Next.js 16 (App Router) · React 19 · Tailwind CSS v4 · Supabase (Postgres + Auth) · Zustand · Axios · TypeScript.
 
-> Este proyecto fija **Next.js 16.2.9**, que trae cambios de ruptura respecto a versiones anteriores (entre otros, el middleware ahora es `proxy.ts` en la raíz). Antes de tocar código de Next, lee la guía correspondiente en `node_modules/next/dist/docs/` (ver `AGENTS.md`).
+> Este proyecto fija **Next.js 16.5.3**, que trae cambios de ruptura respecto a versiones anteriores (entre otros, el middleware ahora es `proxy.ts` en la raíz). Antes de tocar código de Next, lee la guía correspondiente en `node_modules/next/dist/docs/` (ver `AGENTS.md`).
 
 ## Requisitos
 
