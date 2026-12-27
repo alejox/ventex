@@ -2,9 +2,13 @@
 
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import Link from "next/link";
+import { toast } from "sonner";
 import { useProfile } from "@/components/ProfileProvider";
 import { useGettingStartedStore } from "@/stores/getting-started.store";
 import { allGettingStartedDone, gettingStartedSteps, requiredGettingStartedSteps } from "@/lib/getting-started";
+import { sampleCatalogFor, sampleCatalogLabel } from "@/lib/sample-data";
+import { toMessage } from "@/lib/errors";
+import { Button } from "@/components/ui/Button";
 import { IconCheck } from "@/app/assets/icons/DashboardIcons";
 
 /**
@@ -73,6 +77,8 @@ export function GettingStarted() {
   const profile = useProfile();
   const facts = useGettingStartedStore((s) => s.facts);
   const fetchFacts = useGettingStartedStore((s) => s.fetchFacts);
+  const loadSamples = useGettingStartedStore((s) => s.loadSamples);
+  const loadingSamples = useGettingStartedStore((s) => s.loadingSamples);
 
   const eligible = Boolean(profile && !profile.isWorker && profile.businessType);
   const scope = profile?.membershipId ?? profile?.id ?? "anon";
@@ -109,6 +115,26 @@ export function GettingStarted() {
   }, [hidden, allDone, key]);
 
   if (hidden || !facts || steps.length === 0 || allDone) return null;
+
+  // Los ejemplos solo se ofrecen con el catálogo VACÍO: con un solo ítem propio
+  // el negocio ya empezó y mezclarle ejemplos es ensuciarle el inventario.
+  const samples = facts.hasProduct || facts.hasService ? null : sampleCatalogFor(profile?.businessType ?? null, profile?.modules ?? null);
+
+  const handleLoadSamples = async () => {
+    if (!samples) return;
+    try {
+      const created = await loadSamples(samples);
+      if (created > 0) {
+        toast.success(
+          samples.kind === "products"
+            ? "Listo: ya puedes hacer una venta de prueba en el punto de venta."
+            : "Listo: ya puedes agendar una cita o cobrar un servicio de prueba.",
+        );
+      }
+    } catch (error) {
+      toast.error(toMessage(error));
+    }
+  };
 
   // El progreso cuenta solo los pasos obligatorios: personal y sitio son opcionales.
   const required = requiredGettingStartedSteps(steps);
@@ -149,6 +175,18 @@ export function GettingStarted() {
       >
         <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${pct}%` }} />
       </div>
+
+      {samples && (
+        <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-outline-variant/20 bg-surface-container-lowest p-3">
+          <p className="text-sm text-on-surface-variant">
+            <span className="font-semibold text-on-surface">¿Quieres probar primero?</span> Carga {sampleCatalogLabel(samples)} y
+            haz una venta de prueba. Después los archivas desde Productos y servicios.
+          </p>
+          <Button variant="secondary" size="sm" loading={loadingSamples} onClick={handleLoadSamples} className="shrink-0">
+            Cargar ejemplos
+          </Button>
+        </div>
+      )}
 
       <ol className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-2">
         {steps.map((step, i) => (
