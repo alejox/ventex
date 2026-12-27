@@ -11,6 +11,7 @@ import {
 import {
   applyObservationToOrder,
   BILLING_ORDER_SELECT,
+  reconcileOrderFromEpayco,
   type BillingOrderRow,
   type EpaycoObservation,
 } from "@/services/subscription-billing.server";
@@ -165,6 +166,34 @@ export async function POST(request: NextRequest) {
     // `applyObservationToOrder`, que es por donde pasan los DOS caminos.
     test: isTestTransaction(fields),
   };
+
+  // Un "pagado" NO se acredita con lo que dice la confirmación. La firma cubre
+  // referencia, transacción, monto y moneda, pero no el estado: quien tenga a
+  // mano una confirmación bien firmada de un pago RECHAZADO puede reenviarla
+  // con el código cambiado a Aceptada. Por eso el estado se relee en ePayco por
+  // NUESTRA referencia —el mismo camino que usa el polling— y es esa lectura la
+  // que acredita. Si ePayco no responde o todavía no lista la transacción se
+  // contesta 503: ePayco reintenta, y mientras tanto el polling de la pantalla
+  // de suscripción puede resolverla igual. Nunca se acredita a ciegas.
+  if (observation.outcome === "paid") {
+    try {
+      const outcome = await reconcileOrderFromEpayco(admin, row);
+      if (outcome === null) {
+        console.warn("epayco paid confirmation not yet listed", row.id, ref);
+        return NextResponse.json(
+          { error: "Transacción aún no disponible para verificar." },
+          { status: 503 },
+        );
+      }
+      if (outcome !== "paid") {
+        console.warn("epayco paid confirmation contradicted by listing", row.id, ref, outcome);
+      }
+      return NextResponse.json({ ok: true });
+    } catch (error) {
+      console.error("verify paid confirmation failed", row.id, error);
+      return NextResponse.json({ error: "No pudimos verificar el pago." }, { status: 503 });
+    }
+  }
 
   try {
     await applyObservationToOrder(admin, row, observation);

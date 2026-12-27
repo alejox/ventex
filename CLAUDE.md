@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 @AGENTS.md
 
-> **Critical:** This project pins **Next.js 16.2.9** with breaking changes from older versions. Before writing or editing any Next.js code, read the relevant guide in `node_modules/next/dist/docs/` (per AGENTS.md). The most visible difference: middleware is now `proxy.ts` at the repo root (see below). `node_modules` is not committed — run `npm install` first.
+> **Critical:** This project pins **Next.js 16.5.3** with breaking changes from older versions. Before writing or editing any Next.js code, read the relevant guide in `node_modules/next/dist/docs/` (per AGENTS.md). The most visible difference: middleware is now `proxy.ts` at the repo root (see below). `node_modules` is not committed — run `npm install` first.
 
 ## Commands
 
