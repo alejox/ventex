@@ -47,7 +47,8 @@ test("tienda: negocio, proveedor, producto, pagos, personal, primera venta y cat
 
 test("salón: lleva proveedor y personal, y el sitio de reservas va al final", () => {
   const steps = gettingStartedSteps("salon", null, NOTHING);
-  assert.deepEqual(ids(steps), ["business", "supplier", "catalog", "payments", "staff", "first-sale", "site"]);
+  assert.deepEqual(ids(steps), ["business", "supplier", "catalog", "payments", "staff", "first-appointment", "first-sale", "site"]);
+  assert.equal(step(steps, "first-appointment").href, "/dashboard/calendar");
   assert.equal(step(steps, "catalog").href, "/dashboard/inventory/product?type=servicio");
   assert.equal(step(steps, "site").href, "/dashboard/landing");
 });
@@ -61,7 +62,7 @@ test("escuela: sin proveedor; el catálogo es el plan de clases y el personal so
 
 test("servicios: sin proveedor (no tiene ese ítem en el menú)", () => {
   const steps = gettingStartedSteps("servicios", null, NOTHING);
-  assert.deepEqual(ids(steps), ["business", "catalog", "payments", "staff", "first-sale", "site"]);
+  assert.deepEqual(ids(steps), ["business", "catalog", "payments", "staff", "first-appointment", "first-sale", "site"]);
 });
 
 test("el paso del proveedor y el de pagos apuntan a su sección", () => {
@@ -72,11 +73,11 @@ test("el paso del proveedor y el de pagos apuntan a su sección", () => {
   assert.match(step(steps, "payments").label, /métodos de pago/);
 });
 
-test("el personal y el sitio son opcionales", () => {
+test("el personal, la primera cita y el sitio son opcionales", () => {
   const steps = gettingStartedSteps("salon", null, NOTHING);
   assert.deepEqual(
     steps.filter((s) => s.optional).map((s) => s.id),
-    ["staff", "site"],
+    ["staff", "first-appointment", "site"],
   );
 });
 
@@ -112,6 +113,7 @@ test("cada paso se marca con su propio hecho", () => {
     catalog: false,
     payments: false,
     staff: true,
+    "first-appointment": false,
     "first-sale": false,
     site: true,
   });
@@ -168,4 +170,21 @@ test("manual completion preserves teacher wording and staff navigation visibilit
   assert.equal(step(school, "staff").done, true);
   const staffModuleDisabled = gettingStartedSteps("tienda", { staff: false }, NOTHING, true);
   assert.equal(step(staffModuleDisabled, "staff").href, "/dashboard/staff");
+});
+
+test("la primera cita solo aparece con calendario, se marca con su hecho y no frena el checklist", () => {
+  assert.equal(ids(gettingStartedSteps("tienda", null, NOTHING)).includes("first-appointment"), false);
+  const pending = gettingStartedSteps("salon", null, NOTHING);
+  assert.equal(step(pending, "first-appointment").done, false);
+  const booked = gettingStartedSteps("salon", null, { ...NOTHING, hasAppointment: true });
+  assert.equal(step(booked, "first-appointment").done, true);
+  const required = gettingStartedSteps("salon", null, {
+    ...NOTHING,
+    hasService: true,
+    hasDistributor: true,
+    businessConfigured: true,
+    paymentMethodsConfigured: true,
+    hasSale: true,
+  });
+  assert.equal(allGettingStartedDone(required), true);
 });

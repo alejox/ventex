@@ -35,7 +35,7 @@ export function PlanLimitModal({ onClose }: { onClose: () => void }) {
 
   const message =
     `Hola, alcancé el tope de ventas de mi plan ${subscription?.plan_name ?? ""} en Ventex ` +
-    `y necesito subir de plan para seguir vendiendo.`;
+    `y tengo dudas para subir de plan.`;
 
   return (
     <Modal
@@ -93,20 +93,23 @@ export function PlanLimitModal({ onClose }: { onClose: () => void }) {
         )}
 
         <div className="p-6 pt-0 flex flex-col gap-2">
+          {/* Comprar y renovar va SIEMPRE por el pago en línea (ver AGENTS.md,
+              Subscription billing). WhatsApp queda como soporte. */}
+          <Link
+            href="/dashboard/subscription"
+            onClick={onClose}
+            className="w-full py-3 rounded-xl bg-primary text-on-primary font-bold text-center hover:bg-primary-dim transition-colors"
+          >
+            Subir de plan ahora
+          </Link>
           <a
             href={whatsappUrl(message)}
             target="_blank"
             rel="noopener noreferrer"
-            className="w-full py-3 rounded-xl bg-primary text-on-primary font-bold text-center hover:bg-primary-dim transition-colors"
-          >
-            Subir de plan por WhatsApp
-          </a>
-          <Link
-            href="/dashboard/subscription"
             className="w-full py-3 rounded-xl border border-outline-variant/20 text-on-surface font-semibold text-center hover:bg-surface-container-high transition-colors"
           >
-            Ver todos los planes
-          </Link>
+            ¿Dudas? Escríbenos por WhatsApp
+          </a>
           <button
             onClick={onClose}
             className="w-full py-2.5 text-sm font-semibold text-on-surface-variant hover:text-on-surface transition-colors"
