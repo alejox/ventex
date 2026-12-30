@@ -348,6 +348,9 @@ export async function fetchCatalog(): Promise<CatalogItem[]> {
       .neq("unit", SERVICE_UNIT)
       // Un insumo (módulo Recetas y producción) se compra pero no se vende.
       .eq("is_ingredient", false)
+      // Lo archivado en Inventario no se vende. Los servicios ya lo filtraban;
+      // los productos no, y un producto "quitado" seguía saliendo en caja.
+      .eq("status", "active")
       .order("name"),
     supabase
       .from("services")

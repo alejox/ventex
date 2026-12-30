@@ -2,6 +2,8 @@ import { create } from "zustand";
 import { toMessage } from "@/lib/errors";
 import type { ImportResult } from "@/lib/import/core";
 import * as inventoryService from "@/services/inventory.service";
+import * as movementsService from "@/services/inventory-movements.service";
+import { ARCHIVE_STOCK_NOTE } from "@/lib/product-removal";
 import type {
   Product,
   Category,
@@ -32,6 +34,27 @@ interface InventoryState {
   deleteCategory: (id: string) => Promise<boolean>;
   archiveProduct: (id: string) => Promise<boolean>;
   activateProduct: (id: string) => Promise<boolean>;
+  /**
+   * Historial del producto, para decidir si se ofrece eliminarlo.
+   * `null` = no se pudo saber (falló la consulta o la base no tiene la función):
+   * la pantalla ofrece solo archivar.
+   */
+  fetchProductUsage: (id: string) => Promise<inventoryService.ProductUsage | null>;
+  /**
+   * Archiva y, si se pide, deja antes el stock en cero con un ajuste que queda
+   * en Movimientos. Devuelve el mensaje de error o `null`: el error se muestra
+   * DENTRO del diálogo, no en el banner de la página.
+   */
+  archiveProductOrError: (id: string, options?: { clearStock?: boolean }) => Promise<string | null>;
+  /** Deja el stock en cero con un ajuste manual (queda en Movimientos). */
+  clearProductStockOrError: (id: string) => Promise<string | null>;
+  /**
+   * Elimina un producto sin historial. Si la base encontró historial (alguien
+   * lo vendió mientras el diálogo estaba abierto) devuelve `usage` actualizado.
+   */
+  deleteProductOrError: (
+    id: string,
+  ) => Promise<{ error: string | null; usage?: inventoryService.ProductUsage }>;
   /**
    * Importación masiva (ver `importProducts` del service). Recarga el
    * inventario al terminar. Lanza si falla algo ANTES de empezar; los errores
@@ -158,6 +181,67 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
     } catch (e) {
       set({ error: toMessage(e) });
       return false;
+    }
+  },
+
+  fetchProductUsage: async (id) => {
+    try {
+      return await inventoryService.fetchProductUsage(id);
+    } catch {
+      return null;
+    }
+  },
+
+  archiveProductOrError: async (id, options) => {
+    try {
+      // Primero el stock: si el ajuste falla (sin permiso, sin red) el producto
+      // sigue activo y con su conteo, que es un estado que se entiende. Al
+      // revés quedaría archivado con unidades que ya nadie ve para corregir.
+      if (options?.clearStock) {
+        const stockError = await get().clearProductStockOrError(id);
+        if (stockError) return stockError;
+      }
+      await inventoryService.archiveProduct(id);
+      set((s) => ({
+        products: s.products.map((p) => (p.id === id ? { ...p, status: "inactive" } : p)),
+      }));
+      return null;
+    } catch (e) {
+      return toMessage(e);
+    }
+  },
+
+  clearProductStockOrError: async (id) => {
+    try {
+      await movementsService.createManualMovement({
+        product_id: id,
+        type: "adjust",
+        quantity: 0,
+        unit_mode: "unit",
+        notes: ARCHIVE_STOCK_NOTE,
+      });
+      set((s) => ({
+        products: s.products.map((p) => (p.id === id ? { ...p, stock_level: 0 } : p)),
+      }));
+      return null;
+    } catch (e) {
+      return toMessage(e);
+    }
+  },
+
+  deleteProductOrError: async (id) => {
+    try {
+      const { deleted, usage } = await inventoryService.deleteProduct(id);
+      if (!deleted) {
+        return {
+          error: "Este producto ya tiene historial y no se puede eliminar. Archívalo.",
+          usage,
+        };
+      }
+      set((s) => ({ products: s.products.filter((p) => p.id !== id) }));
+      return { error: null };
+    } catch (e) {
+      return { error: toMessage(e) };
     }
   },
 

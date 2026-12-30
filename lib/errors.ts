@@ -1,3 +1,5 @@
+import { BARCODE_TAKEN_MESSAGE, isBarcodeTaken } from "@/lib/product-removal";
+
 /**
  * Mensaje legible para el usuario a partir de lo que sea que se haya lanzado.
  *
@@ -165,6 +167,13 @@ export function toMessage(e: unknown): string {
   if (e && typeof e === "object") {
     const raw = (e as { message?: unknown }).message;
     if (typeof raw === "string" && raw.trim()) {
+      // Guardar un producto con un código de barras que ya usa otro (a menudo
+      // uno archivado, que no se ve en la lista).
+      if (isBarcodeTaken(e)) return BARCODE_TAKEN_MESSAGE;
+      // `delete_product`: otro lo eliminó (o no es de este negocio).
+      if (/^PRODUCTO_INEXISTENTE\b/.test(raw)) {
+        return "Ese producto ya no existe. Recarga Inventario para ver la lista al día.";
+      }
       // `create_sale` con descuento manual de un trabajador sin `pos_discount`.
       // Va antes del `SIN_PERMISO:` genérico: no lleva los dos puntos y el
       // código crudo no le dice nada al cajero.

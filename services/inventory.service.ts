@@ -285,6 +285,21 @@ export function tracksStock(item: {
 }
 
 /**
+ * Si un producto sigue en el catálogo de venta.
+ *
+ * Archivar pone `status = 'inactive'`. Un archivado conserva su historial
+ * (ventas, compras, kardex) pero deja de ofrecerse: no sale en el POS, no se
+ * compra, no dispara reposición ni suma al valor del inventario.
+ *
+ * Misma regla que `isArchivedRow` del catálogo: activo es SOLO "active". El
+ * campo ausente cuenta como activo porque varias consultas no lo traen, y
+ * esconder de golpe todo lo que no lo declara sería peor que el problema.
+ */
+export function isActiveProduct(item: { status?: string | null }): boolean {
+  return item.status === undefined || item.status === "active";
+}
+
+/**
  * Calcula el valor total del inventario de una lista de productos usando el
  * costo unitario real normalizado * stock_level.
  *
@@ -298,10 +313,13 @@ export function calculateInventoryValue(
     units_per_package?: number | null;
     stock_level: number;
     tracks_stock?: boolean | null;
+    status?: string | null;
   }>
 ): number {
   return products.reduce(
-    (sum, p) => (tracksStock(p) ? sum + getUnitCost(p) * (p.stock_level || 0) : sum),
+    // Lo archivado no suma: es mercadería que el negocio sacó del catálogo, y
+    // contarla dejaba "capital en inventario" que nadie va a vender.
+    (sum, p) => (tracksStock(p) && isActiveProduct(p) ? sum + getUnitCost(p) * (p.stock_level || 0) : sum),
     0,
   );
 }
@@ -649,6 +667,72 @@ export async function activateProduct(id: string): Promise<void> {
     .update({ status: "active" })
     .eq("id", id);
   if (error) throw error;
+}
+
+/**
+ * Lo que un producto dejó en el resto del sistema, según `delete_product`.
+ *
+ * `can_delete` lo decide la base, no la pantalla: es la única que ve todas las
+ * tablas (y la que va a rechazar el borrado si la pantalla se equivoca).
+ */
+export interface ProductUsage {
+  can_delete: boolean;
+  sales: number;
+  purchases: number;
+  orders: number;
+  recipes: number;
+  batches: number;
+  movements: number;
+}
+
+const usageOf = (data: unknown): ProductUsage => {
+  const row = (data ?? {}) as Record<string, unknown>;
+  const n = (key: string) => Number(row[key]) || 0;
+  return {
+    can_delete: row.can_delete === true,
+    sales: n("sales"),
+    purchases: n("purchases"),
+    orders: n("orders"),
+    recipes: n("recipes"),
+    batches: n("batches"),
+    movements: n("movements"),
+  };
+};
+
+/** La base todavía no tiene `delete_product` (migración `20261230120000`). */
+const isMissingRpc = (error: { code?: string } | null) =>
+  error?.code === "PGRST202" || error?.code === "42883";
+
+/**
+ * Revisa el historial de un producto SIN borrarlo (`p_dry_run`).
+ *
+ * `null` = la base no tiene la función todavía: la pantalla ofrece solo
+ * archivar, que es lo que había antes y nunca rompe nada.
+ */
+export async function fetchProductUsage(id: string): Promise<ProductUsage | null> {
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc("delete_product", { p_product_id: id, p_dry_run: true });
+  if (error) {
+    if (isMissingRpc(error)) return null;
+    throw error;
+  }
+  return usageOf(data);
+}
+
+/**
+ * Elimina un producto que nunca se usó.
+ *
+ * El borrado vive en un RPC y no en un `delete` desde acá: `sale_items` y los
+ * pedidos apuntan al producto con `ON DELETE SET NULL`, así que un borrado
+ * directo NO falla — deja las ventas viejas sin producto, en silencio. La
+ * función revisa el historial con el producto bloqueado y, si lo hay, devuelve
+ * `deleted: false` con el detalle en vez de borrar.
+ */
+export async function deleteProduct(id: string): Promise<{ deleted: boolean; usage: ProductUsage }> {
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc("delete_product", { p_product_id: id, p_dry_run: false });
+  if (error) throw error;
+  return { deleted: (data as { deleted?: unknown } | null)?.deleted === true, usage: usageOf(data) };
 }
 
 /**

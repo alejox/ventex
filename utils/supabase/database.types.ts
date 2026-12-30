@@ -4351,6 +4351,10 @@ export type Database = {
       current_tenant: { Args: never; Returns: string }
       current_user_profile: { Args: never; Returns: Json }
       deactivate_worker: { Args: { p_worker_id: string }; Returns: undefined }
+      delete_product: {
+        Args: { p_dry_run?: boolean; p_product_id: string }
+        Returns: Json
+      }
       ensure_license_current: { Args: never; Returns: Json }
       finance_overview: {
         Args: {

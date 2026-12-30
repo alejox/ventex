@@ -52,6 +52,7 @@ import { contentLabel } from "@/lib/units";
 import { Button } from "@/components/ui/Button";
 import { OpenOnNewParam } from "@/components/ui/OpenOnNewParam";
 import { IngredientQuickModal } from "./product/components/IngredientQuickModal";
+import { RemoveProductModal } from "./RemoveProductModal";
 import { useCatalogSearchFocus } from "@/lib/useCatalogSearchFocus";
 
 /**
@@ -844,12 +845,34 @@ export default function CatalogPage() {
                   {/* Fuera del enlace de la tarjeta: un enlace dentro de otro
                       es inválido y el toque iría a cualquiera de los dos. */}
                   {row.kind === "product" && (
-                    <Link
-                      href={movementsHref(row.id)}
-                      className="inline-flex items-center gap-1 mx-4 mb-3 -mt-1 text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
-                    >
-                      Ver movimientos
-                    </Link>
+                    <div className="flex flex-wrap items-center gap-x-5 gap-y-1 mx-4 mb-3 -mt-1">
+                      <Link
+                        href={movementsHref(row.id)}
+                        className="inline-flex items-center gap-1 py-1 text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
+                      >
+                        Ver movimientos
+                      </Link>
+                      {/* En el celular no había cómo archivar: la acción solo
+                          existía en la tabla de escritorio. */}
+                      {canEdit && archived && (
+                        <button
+                          type="button"
+                          onClick={() => setRowActive(row, true)}
+                          className="py-1 text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
+                        >
+                          Activar
+                        </button>
+                      )}
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmArchive(row)}
+                          className="py-1 text-xs font-semibold text-on-surface-variant hover:text-error-dim hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
+                        >
+                          {archived ? "Eliminar" : "Archivar o eliminar"}
+                        </button>
+                      )}
+                    </div>
                   )}
                 </li>
               );
@@ -1019,6 +1042,19 @@ export default function CatalogPage() {
                               <IconMoveHorizontal className="w-4 h-4" />
                             </button>
                             )}
+                            {archived && row.kind === "product" && canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmArchive(row)}
+                              className="w-9 h-9 flex items-center justify-center rounded-xl text-on-surface-variant hover:text-error-dim hover:bg-error-container/10 transition-colors"
+                              title="Eliminar"
+                              aria-label={`Eliminar ${row.name}`}
+                            >
+                              <svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" className="w-4 h-4">
+                                <path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                              </svg>
+                            </button>
+                            )}
                             {canArchive(row) && (
                             <button
                               onClick={(e) => {
@@ -1068,11 +1104,19 @@ export default function CatalogPage() {
         )}
       </div>
 
-      {confirmArchive && (
+      {confirmArchive?.kind === "product" && (
+        <RemoveProductModal
+          product={confirmArchive.product}
+          canMoveStock={canMoveStock}
+          onClose={() => setConfirmArchive(null)}
+        />
+      )}
+
+      {confirmArchive?.kind === "service" && (
         <Modal
           open
           onClose={() => setConfirmArchive(null)}
-          title={`Archivar ${confirmArchive.kind === "product" ? "Producto" : "Servicio"}`}
+          title="Archivar Servicio"
           icon={
             <div className="w-12 h-12 mx-auto rounded-full bg-error-container/20 flex items-center justify-center">
               <svg className="w-6 h-6 text-error-dim" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
@@ -1080,11 +1124,7 @@ export default function CatalogPage() {
               </svg>
             </div>
           }
-          description={
-            confirmArchive.kind === "product"
-              ? "El producto se desactivará y no aparecerá en el catálogo activo ni en el POS. Puedes activarlo de nuevo después."
-              : "El servicio se desactivará y no se podrá agendar ni cobrar. Puedes activarlo de nuevo después."
-          }
+          description="El servicio se desactivará y no se podrá agendar ni cobrar. Puedes activarlo de nuevo después."
           role="alertdialog"
           size="sm"
           placement="sheet"

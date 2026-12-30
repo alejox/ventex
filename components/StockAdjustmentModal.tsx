@@ -3,7 +3,7 @@
 import { useState, useMemo } from "react";
 import { useMovementsStore } from "@/stores/inventory-movements.store";
 import { useInventoryStore } from "@/stores/inventory.store";
-import { tracksStock } from "@/services/inventory.service";
+import { isActiveProduct, tracksStock } from "@/services/inventory.service";
 import { applyMovement, stockUnitsOf } from "@/lib/stock";
 import { StockQuantityFields } from "@/components/StockQuantityFields";
 import { Modal } from "@/components/ui/Modal";
@@ -66,10 +66,13 @@ export function StockAdjustmentModal({ preselectedProductId, onClose, onSuccess 
           // Sin inventario no hay entrada, salida ni ajuste que registrar: el
           // RPC los rechaza, así que ni siquiera se ofrecen.
           tracksStock(p) &&
+          // Lo archivado no se busca acá (no está en el catálogo), pero si se
+          // abrió DESDE su fila sí se puede ajustar: es como se limpia su stock.
+          (isActiveProduct(p) || p.id === productId) &&
           (p.name.toLowerCase().includes(productSearch.toLowerCase()) ||
             p.sku.toLowerCase().includes(productSearch.toLowerCase()))
       ),
-    [products, productSearch]
+    [products, productSearch, productId]
   );
 
   const handleSubmit = async (e: React.FormEvent) => {
