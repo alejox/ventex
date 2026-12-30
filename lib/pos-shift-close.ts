@@ -11,12 +11,15 @@
  * plata por parámetro, igual que el resto de los helpers de dinero.
  */
 import type { MoneyFormatter } from "@/lib/money";
+import type { PaymentBreakdown } from "@/lib/sale-payments";
 
 export const SHIFT_METHOD_LABEL: Record<string, string> = {
   efectivo: "Efectivo",
   tarjeta: "Datáfono",
   transferencia: "Transferencia",
   credito: "Crédito / Fiado",
+  // Solo aparece sin el desglose real (ver `shiftSalesRows`).
+  split: "Pago dividido",
 };
 
 export function shiftMethodLabel(method: string): string {
@@ -118,6 +121,8 @@ export interface ShiftCloseReportInput {
   salesTotal: number;
   withdrawals: number;
   byMethod: Record<string, number>;
+  /** Desglose real de pagos del turno, si se pudo leer (ver `shiftSalesRows`). */
+  payments?: PaymentBreakdown | null;
   /** Desde 20261007110100 (ver `shiftCashBreakdown`). */
   cashIn?: number | null;
   cashAbonos?: number | null;
@@ -131,6 +136,56 @@ export interface ReportRow {
   label: string;
   value: string;
   strong?: boolean;
+}
+
+/**
+ * Las filas de "Ventas" del cierre: cuánto se vendió y cómo se pagó.
+ *
+ * `byMethod` es lo que guarda `close_shift`: suma el TOTAL de cada venta en su
+ * `payment_method`, así que un pago dividido cae entero en una fila "split" y
+ * lo fiado queda mezclado en "Ventas del turno" como si hubiera entrado. Con
+ * `payments` (el detalle real, leído de `sale_payments`) cada tramo va a su
+ * medio y, si hubo fiado, se dice aparte cuánto se COBRÓ y cuánto quedó
+ * debiendo: lo fiado es venta, pero no es plata del turno.
+ *
+ * `payments` solo se usa si cuadra con el total del servidor (±0,01); si no
+ * —no se pudo leer, o entró una venta entre las dos lecturas— se muestran las
+ * filas crudas, que es lo que se veía antes. El efectivo esperado NO sale de
+ * acá: lo calcula la base y nunca contó lo fiado.
+ */
+export function shiftSalesRows(
+  input: {
+    salesCount: number;
+    salesTotal: number;
+    byMethod: Record<string, number>;
+    payments?: PaymentBreakdown | null;
+  },
+  fmt: MoneyFormatter,
+): ReportRow[] {
+  const rows: ReportRow[] = [
+    { label: "Ventas del turno", value: `${input.salesCount} · ${fmt(input.salesTotal)}` },
+  ];
+  const p = input.payments;
+  const cuadra =
+    p != null && Math.abs(Math.round((p.collected + p.credit - input.salesTotal) * 100)) <= 1;
+  if (!p || !cuadra) {
+    return [
+      ...rows,
+      ...Object.entries(input.byMethod).map(([method, total]) => ({
+        label: shiftMethodLabel(method),
+        value: fmt(total),
+      })),
+    ];
+  }
+  for (const [method, total] of Object.entries(p.byMethod)) {
+    if (method === "credito") continue;
+    rows.push({ label: shiftMethodLabel(method), value: fmt(total) });
+  }
+  if (p.credit > 0) {
+    rows.push({ label: "Cobrado en el turno", value: fmt(p.collected), strong: true });
+    rows.push({ label: "Fiado (no entra a caja)", value: fmt(p.credit) });
+  }
+  return rows;
 }
 
 export interface ShiftCloseReport {
@@ -158,13 +213,7 @@ export function shiftCloseReport(input: ShiftCloseReportInput, fmt: MoneyFormatt
   header.push(`Apertura: ${fmtDateTime(input.openedAt)}`);
   header.push(`Cierre: ${fmtDateTime(input.closedAt)}`);
 
-  const sales: ReportRow[] = [
-    { label: "Ventas del turno", value: `${input.salesCount} · ${fmt(input.salesTotal)}` },
-    ...Object.entries(input.byMethod).map(([method, total]) => ({
-      label: shiftMethodLabel(method),
-      value: fmt(total),
-    })),
-  ];
+  const sales = shiftSalesRows(input, fmt);
 
   const { lines } = shiftCashBreakdown(input);
   const cash: ReportRow[] = lines.map((l) => ({

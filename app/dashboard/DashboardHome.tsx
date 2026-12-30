@@ -347,11 +347,15 @@ export function DashboardHome({ canAddExpense = false }: { canAddExpense?: boole
           icon={<IconDollar className="w-5 h-5" />}
           label="Ventas de hoy"
           value={todaySales ? fmtMoney(todaySales.revenue) : "—"}
+          // Con fiado en el día el total NO es plata recibida: se dice cuánto
+          // se cobró y cuánto quedó debiendo. Sin fiado, el ticket de siempre.
           sub={
             todaySales
               ? todaySales.count === 0
                 ? "Sin ventas todavía"
-                : `${todaySales.count} ${todaySales.count === 1 ? "venta" : "ventas"} · ticket promedio ${fmtMoney(ticket)}`
+                : todaySales.credit > 0
+                  ? `${todaySales.count} ${todaySales.count === 1 ? "venta" : "ventas"} · cobrado ${fmtMoney(todaySales.collected)} · fiado ${fmtMoney(todaySales.credit)}`
+                  : `${todaySales.count} ${todaySales.count === 1 ? "venta" : "ventas"} · ticket promedio ${fmtMoney(ticket)}`
               : ""
           }
           loading={!todaySales}

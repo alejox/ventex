@@ -264,7 +264,13 @@ export function resolvePeriod(
 export interface SalesSummary {
   sales_count: number;
   completed_count: number;
+  /** Lo VENDIDO en ventas completadas, con lo fiado adentro. */
   revenue: number;
+  /**
+   * Cuánto de `revenue` se fió (no entró al vender). null = la base todavía no
+   * lo calcula (falta la migración `20261230100000`): no se muestra el desglose.
+   */
+  credit_total: number | null;
   avg_ticket: number;
   /**
    * Los mismos KPIs, pero medidos sobre las LÍNEAS del ítem filtrado.
@@ -312,6 +318,7 @@ export async function fetchSalesSummary(
     sales_count: Number(raw.sales_count ?? 0),
     completed_count: Number(raw.completed_count ?? 0),
     revenue: Number(raw.revenue ?? 0),
+    credit_total: raw.credit_total == null ? null : Number(raw.credit_total),
     avg_ticket: Number(raw.avg_ticket ?? 0),
     item_units: Number(raw.item_units ?? 0),
     item_revenue: Number(raw.item_revenue ?? 0),

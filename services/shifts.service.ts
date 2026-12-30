@@ -1,4 +1,6 @@
 import { createClient } from "@/utils/supabase/client";
+import { fetchAllRows } from "@/services/finance.service";
+import { paymentBreakdown, type PaidSaleRow, type PaymentBreakdown } from "@/lib/sale-payments";
 
 // ---- Tipos del dominio de turnos (caja de empleados) ----
 
@@ -43,6 +45,11 @@ export interface ShiftSummary {
   cash_in?: number;
   cash_abonos?: number;
   movements_by_kind?: Record<string, number>;
+  /**
+   * Cómo se pagaron de verdad las ventas del turno (no lo manda `close_shift`:
+   * lo agrega el store con `fetchShiftPaymentBreakdown`). null = no se pudo leer.
+   */
+  payments?: PaymentBreakdown | null;
 }
 
 /** Fila del historial de turnos del negocio (tabla shifts). */
@@ -161,6 +168,28 @@ export async function closeShift(
   });
   if (error) throw error;
   return data as unknown as ShiftSummary;
+}
+
+/**
+ * Cómo se pagaron las ventas completadas de un turno, por medio REAL.
+ *
+ * Es una lectura aparte del `close_shift` a propósito: esa función es la que
+ * cuadra la caja y no se toca para un desglose de pantalla. Las mismas filas
+ * que ella suma (`shift_id` + `completed`), leídas con RLS (quien cierra un
+ * turno tiene `pos`, que alcanza para leer ventas y pagos).
+ */
+export async function fetchShiftPaymentBreakdown(shiftId: string): Promise<PaymentBreakdown> {
+  const supabase = createClient();
+  const rows = await fetchAllRows((from, to) =>
+    supabase
+      .from("sales")
+      .select("id, total, payment_method, sale_payments(payment_method, amount)")
+      .eq("shift_id", shiftId)
+      .eq("status", "completed")
+      .order("id")
+      .range(from, to),
+  );
+  return paymentBreakdown(rows as unknown as PaidSaleRow[]);
 }
 
 /** Historial de turnos del negocio (RLS limita al tenant). */

@@ -74,7 +74,12 @@ export const useShiftsStore = create<ShiftsState>((set) => ({
   closeShift: async (closingCash, notes, shiftId) => {
     set({ submitting: true, error: null, needsJustification: false });
     try {
-      const summary = await shiftsService.closeShift(closingCash, notes, shiftId);
+      const closed = await shiftsService.closeShift(closingCash, notes, shiftId);
+      // El turno YA está cerrado. El desglose real de pagos es solo para leer
+      // mejor el resumen (cobrado vs fiado): si no se puede traer, el cierre
+      // se muestra igual con las filas que devolvió la base.
+      const payments = await shiftsService.fetchShiftPaymentBreakdown(closed.id).catch(() => null);
+      const summary = { ...closed, payments };
       set((s) => ({
         // Si se cerró el turno propio, ya no hay turno actual.
         currentShift: shiftId && s.currentShift?.id !== shiftId ? s.currentShift : null,

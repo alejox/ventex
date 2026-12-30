@@ -17,8 +17,9 @@ import {
   shiftCashBreakdown,
   shiftCloseReport,
   shiftCloseReportHtml,
-  shiftMethodLabel,
+  shiftSalesRows,
 } from "@/lib/pos-shift-close";
+import type { PaymentBreakdown } from "@/lib/sale-payments";
 import { Modal } from "@/components/ui/Modal";
 
 /**
@@ -43,6 +44,7 @@ function printHtml(html: string): boolean {
 /** Desglose completo del turno. Solo se muestra DESPUÉS de contar el efectivo. */
 function SummaryRows({
   byMethod,
+  payments,
   salesCount,
   salesTotal,
   openingCash,
@@ -53,6 +55,7 @@ function SummaryRows({
   movementsByKind,
 }: {
   byMethod: Record<string, number>;
+  payments?: PaymentBreakdown | null;
   salesCount: number;
   salesTotal: number;
   openingCash: number;
@@ -75,16 +78,11 @@ function SummaryRows({
   });
   return (
     <div className="rounded-2xl bg-surface-container-low border border-outline-variant/10 divide-y divide-outline-variant/10 text-sm">
-      <div className="flex justify-between px-4 py-2.5">
-        <span className="text-on-surface-variant">Ventas del turno</span>
-        <span className="font-semibold text-on-surface tabular-nums">
-          {salesCount} · {fmtMoney(salesTotal)}
-        </span>
-      </div>
-      {Object.entries(byMethod).map(([method, total]) => (
-        <div key={method} className="flex justify-between px-4 py-2.5">
-          <span className="text-on-surface-variant">{shiftMethodLabel(method)}</span>
-          <span className="font-semibold text-on-surface tabular-nums">{fmtMoney(total)}</span>
+      {/* Vendido ≠ cobrado: lo fiado va aparte (ver `shiftSalesRows`). */}
+      {shiftSalesRows({ salesCount, salesTotal, byMethod, payments }, fmtMoney).map((row) => (
+        <div key={row.label} className="flex justify-between gap-3 px-4 py-2.5">
+          <span className={row.strong ? "font-semibold text-on-surface" : "text-on-surface-variant"}>{row.label}</span>
+          <span className={`${row.strong ? "font-bold" : "font-semibold"} text-on-surface tabular-nums`}>{row.value}</span>
         </div>
       ))}
       {lines.map((line) => (
@@ -177,6 +175,7 @@ export function CloseShiftModal({
         salesTotal: result.sales_total,
         withdrawals: result.withdrawals_total ?? 0,
         byMethod: result.totals_by_method ?? {},
+        payments: result.payments ?? null,
         cashIn: result.cash_in ?? null,
         cashAbonos: result.cash_abonos ?? null,
         movementsByKind: result.movements_by_kind ?? null,
@@ -253,6 +252,7 @@ export function CloseShiftModal({
           <div className="p-6 space-y-4">
             <SummaryRows
               byMethod={summary.totals_by_method ?? {}}
+              payments={summary.payments ?? null}
               salesCount={summary.sales_count}
               salesTotal={summary.sales_total}
               openingCash={summary.opening_cash}
