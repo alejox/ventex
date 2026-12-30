@@ -1,5 +1,7 @@
 import { Modal } from "@/components/ui/Modal";
 import { useFormatMoney } from "@/lib/useMoney";
+import { saleFailureHint } from "@/lib/ventex-cajon";
+import type { SaleDrawerStatus } from "@/stores/ventex-cajon.store";
 
 interface SuccessModalProps {
   onPrint: () => void;
@@ -33,6 +35,12 @@ interface SuccessModalProps {
    * que poder reintentar sin buscar la llave, y con el cliente enfrente.
    */
   onOpenDrawer?: (() => void) | null;
+  /**
+   * Qué pasó con Ventex Cajón en esta venta. null = la opción está apagada en
+   * este dispositivo. Va ACÁ y no en un toast: este modal es un `<dialog>` en
+   * la top layer y un toast quedaría debajo, sin verse.
+   */
+  drawerStatus?: SaleDrawerStatus | null;
   /** Total cobrado. null = no se conoce (no se dibuja el resumen). */
   total?: number | null;
   /** Efectivo recibido. null = no fue en efectivo o no se anotó. */
@@ -57,6 +65,7 @@ export function SuccessModal({
   whatsappLink = null,
   customerName = null,
   onOpenDrawer = null,
+  drawerStatus = null,
   total = null,
   tendered = null,
   change = 0,
@@ -166,6 +175,7 @@ export function SuccessModal({
             </svg>
             Imprimir Recibo
           </button>
+          {drawerStatus && <DrawerStatusLine status={drawerStatus} />}
           {onOpenDrawer && (
             <button
               onClick={onOpenDrawer}
@@ -177,7 +187,7 @@ export function SuccessModal({
                 <path d="M10 16h4" />
                 <path d="M6 7V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2" />
               </svg>
-              Abrir cajón
+              {drawerStatus?.status === "failed" ? "Reintentar abrir cajón" : "Abrir cajón"}
             </button>
           )}
           <button
@@ -188,5 +198,39 @@ export function SuccessModal({
           </button>
         </div>
     </Modal>
+  );
+}
+
+function DrawerStatusLine({ status }: { status: SaleDrawerStatus }) {
+  if (status.status === "idle") return null;
+  if (status.status === "opening") {
+    return (
+      <p role="status" className="flex items-center justify-center gap-2 text-xs text-on-surface-variant">
+        <span className="w-3.5 h-3.5 border-2 border-primary/30 border-t-primary rounded-full animate-spin" aria-hidden="true" />
+        Abriendo el cajón…
+      </p>
+    );
+  }
+  if (status.status === "opened") {
+    return (
+      <p role="status" className="text-xs text-on-surface-variant">
+        Cajón abierto.
+      </p>
+    );
+  }
+  if (status.status === "skipped") {
+    return (
+      <p role="status" className="text-xs text-on-surface-variant">
+        Sin efectivo en esta venta: el cajón no se abre solo.
+      </p>
+    );
+  }
+  return (
+    <div role="alert" className="rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-left">
+      <p className="text-sm font-semibold text-on-surface">No se pudo abrir el cajón</p>
+      <p className="text-xs text-on-surface-variant">
+        {saleFailureHint(status.error)} La venta quedó guardada.
+      </p>
+    </div>
   );
 }

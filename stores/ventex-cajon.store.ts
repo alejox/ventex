@@ -13,6 +13,19 @@ import * as cajonService from "@/services/ventex-cajon.service";
 type Failure = Extract<DrawerAgentResult, { ok: false }>;
 
 /**
+ * Qué pasó con el cajón en la ÚLTIMA venta. Lo muestra el modal de éxito: un
+ * toast no sirve ahí, porque el modal es un `<dialog>` en la top layer y todo
+ * lo demás queda debajo, invisible e inerte.
+ */
+export type SaleDrawerStatus =
+  | { status: "idle" }
+  /** Opción encendida pero la venta no llevó efectivo: no se llamó. */
+  | { status: "skipped" }
+  | { status: "opening" }
+  | { status: "opened"; ms: number }
+  | { status: "failed"; error: string; ms: number };
+
+/**
  * Ventex Cajón, del lado de la web. La preferencia es del DISPOSITIVO
  * (localStorage), no del negocio: el PC de la caja lo tiene, el celular del
  * dueño no, y una sola config en la base haría que el celular intente abrir un
@@ -23,8 +36,9 @@ interface VentexCajonState {
   autoOpen: boolean;
   hydrated: boolean;
   testing: boolean;
-  /** Resultado de la última prueba de ESTA visita a Ajustes. */
-  lastTest: DrawerAgentResult | null;
+  /** Resultado de la última prueba de ESTA visita a Ajustes, con lo que tardó. */
+  lastTest: (DrawerAgentResult & { ms: number }) | null;
+  saleDrawer: SaleDrawerStatus;
 
   init: () => void;
   /** Leído del dispositivo en el momento (Ajustes pudo cambiarlo en otra pestaña). */
@@ -41,7 +55,10 @@ interface VentexCajonState {
     requestId: string;
     onFailure: (result: Failure) => void;
   }) => boolean;
-  /** "Reintentar" del aviso. Id nuevo: si Ventex Cajón anotó el anterior, lo daría por repetido. */
+  /**
+   * "Reintentar" / "Abrir cajón" a mano. Id nuevo: si Ventex Cajón anotó el
+   * anterior, lo daría por repetido.
+   */
   retry: () => Promise<DrawerAgentResult>;
 }
 
@@ -53,47 +70,75 @@ const readAutoOpen = (): boolean => {
   }
 };
 
-export const useVentexCajonStore = create<VentexCajonState>((set, get) => ({
-  autoOpen: false,
-  hydrated: false,
-  testing: false,
-  lastTest: null,
+/**
+ * Cada llamada lleva un número: si una venta nueva arranca mientras la anterior
+ * todavía espera, la respuesta vieja no pisa el estado de la nueva.
+ */
+let drawerSeq = 0;
 
-  init: () => {
-    if (get().hydrated) return;
-    set({ autoOpen: readAutoOpen(), hydrated: true });
-  },
-
-  isAutoOpenEnabled: () => readAutoOpen(),
-
-  setAutoOpen: (value) => {
-    try {
-      localStorage.setItem(VENTEX_CAJON_STORAGE_KEY, serializeAutoOpen(value));
-    } catch {
-      // Incógnito o storage lleno: vale para esta sesión.
+export const useVentexCajonStore = create<VentexCajonState>((set, get) => {
+  const openTracked = async (requestId: string): Promise<DrawerAgentResult> => {
+    const seq = ++drawerSeq;
+    const started = Date.now();
+    set({ saleDrawer: { status: "opening" } });
+    const result = await cajonService.openCashDrawer(requestId);
+    const ms = Date.now() - started;
+    if (seq === drawerSeq) {
+      set({ saleDrawer: result.ok ? { status: "opened", ms } : { status: "failed", error: result.error, ms } });
     }
-    set({ autoOpen: value });
-  },
-
-  test: async () => {
-    set({ testing: true, lastTest: null });
-    const result = await cajonService.testCashDrawer();
-    set({ testing: false, lastTest: result });
     return result;
-  },
+  };
 
-  openAfterSale: ({ outcome, paymentMethod, splits, requestId, onFailure }) => {
-    // Se relee del dispositivo en cada venta: Ajustes pudo cambiarla en otra pestaña.
-    return openDrawerAfterSale({
-      enabled: readAutoOpen(),
-      outcome,
-      paymentMethod,
-      splits,
-      requestId,
-      open: (id) => cajonService.openCashDrawer(id),
-      onFailure,
-    });
-  },
+  return {
+    autoOpen: false,
+    hydrated: false,
+    testing: false,
+    lastTest: null,
+    saleDrawer: { status: "idle" },
 
-  retry: () => cajonService.openCashDrawer(crypto.randomUUID()),
-}));
+    init: () => {
+      if (get().hydrated) return;
+      set({ autoOpen: readAutoOpen(), hydrated: true });
+    },
+
+    isAutoOpenEnabled: () => readAutoOpen(),
+
+    setAutoOpen: (value) => {
+      try {
+        localStorage.setItem(VENTEX_CAJON_STORAGE_KEY, serializeAutoOpen(value));
+      } catch {
+        // Incógnito o storage lleno: vale para esta sesión.
+      }
+      set({ autoOpen: value });
+    },
+
+    test: async () => {
+      set({ testing: true, lastTest: null });
+      const started = Date.now();
+      const result = await cajonService.testCashDrawer();
+      set({ testing: false, lastTest: { ...result, ms: Date.now() - started } });
+      return result;
+    },
+
+    openAfterSale: ({ outcome, paymentMethod, splits, requestId, onFailure }) => {
+      // Venta nueva: lo que haya quedado de la anterior ya no aplica.
+      drawerSeq++;
+      set({ saleDrawer: { status: "idle" } });
+      // Se relee del dispositivo en cada venta: Ajustes pudo cambiarla en otra pestaña.
+      const enabled = readAutoOpen();
+      const called = openDrawerAfterSale({
+        enabled,
+        outcome,
+        paymentMethod,
+        splits,
+        requestId,
+        open: openTracked,
+        onFailure,
+      });
+      if (enabled && !called && outcome !== "failed") set({ saleDrawer: { status: "skipped" } });
+      return called;
+    },
+
+    retry: () => openTracked(crypto.randomUUID()),
+  };
+});

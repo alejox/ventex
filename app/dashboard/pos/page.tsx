@@ -110,6 +110,10 @@ const PREMIO_OFFLINE_MSG = "Sin conexión no se puede canjear el premio. Quítal
  * "Reintentar" por si fue el cable o el programa cerrado.
  */
 function notifyCajonFailure(result: Extract<DrawerAgentResult, { ok: false }>) {
+  // Con el modal de éxito abierto (lo normal justo después de cobrar) el aviso
+  // quedaría DEBAJO de su `<dialog>`, invisible e inerte: ahí lo muestra el
+  // propio modal (`drawerStatus`). El toast es para cuando ya se cerró.
+  if (typeof document !== "undefined" && document.querySelector("dialog[open]")) return;
   notifyWarningWithAction("No se pudo abrir el cajón", saleFailureHint(result.error), {
     label: "Reintentar",
     onClick: () => {
@@ -1147,9 +1151,14 @@ function POSContent() {
   // Se lee una vez al montar: la config del cajón vive en localStorage (es de
   // este dispositivo) y el permiso del puerto lo recuerda el navegador.
   const initCashDrawer = useCashDrawerStore((s) => s.init);
+  const initVentexCajon = useVentexCajonStore((s) => s.init);
   useEffect(() => {
     initCashDrawer();
-  }, [initCashDrawer]);
+    initVentexCajon();
+  }, [initCashDrawer, initVentexCajon]);
+  const cajonEnabled = useVentexCajonStore((s) => s.autoOpen);
+  const saleDrawer = useVentexCajonStore((s) => s.saleDrawer);
+  const retryCajon = useVentexCajonStore((s) => s.retry);
 
   // Decide si el botón manual existe: en una terminal sin cajón sería un botón
   // que no puede funcionar nunca. Se recalcula con lo que cambia la respuesta:
@@ -1691,7 +1700,10 @@ function POSContent() {
           change={lastSaleSummary?.change ?? 0}
           whatsappLink={promoSend?.link ?? null}
           customerName={promoSend?.name ?? null}
-          onOpenDrawer={drawerReady ? handleOpenDrawerManually : null}
+          onOpenDrawer={
+            cajonEnabled ? () => void retryCajon() : drawerReady ? handleOpenDrawerManually : null
+          }
+          drawerStatus={cajonEnabled ? saleDrawer : null}
         />
       )}
 
