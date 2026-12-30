@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { paymentBreakdown, salePaymentParts } from "../lib/sale-payments";
+import { creditBySale, paymentBreakdown, salePaymentParts } from "../lib/sale-payments";
+import { saleCreditOwed, salesExportColumns, type SaleListItem } from "../services/sales.service";
 import { shiftCloseReport, shiftSalesRows } from "../lib/pos-shift-close";
 import { todaySalesOf } from "../services/finance.service";
 
@@ -128,4 +129,39 @@ test("Cierre impreso: usa el mismo desglose que la pantalla", () => {
   const ventas = report.sections.find((s) => s.title === "Ventas")!;
   assert.ok(ventas.rows.some((r) => r.label === "Fiado (no entra a caja)" && r.value === "$120"));
   assert.ok(!ventas.rows.some((r) => r.label === "Pago dividido"));
+});
+
+// --- Historial de Ventas: resaltar lo fiado -----------------------------------
+
+const lista = [
+  { id: "a", total: 100, payment_method: "efectivo" },
+  { id: "b", total: 50, payment_method: "credito" },
+  { id: "c", total: 80, payment_method: "split" },
+  { id: "d", total: 60, payment_method: "split" },
+];
+
+test("Ventas: fiada entera debe su total; el pago dividido, solo su tramo fiado", () => {
+  const credit = creditBySale(lista, [{ sale_id: "c", amount: 50 }]);
+  assert.deepEqual([...credit], [["b", 50], ["c", 50]]);
+  assert.equal(credit.has("a"), false, "la de efectivo no debe nada");
+  assert.equal(credit.has("d"), false, "un split sin tramo fiado tampoco");
+});
+
+test("Ventas: un tramo fiado de una venta que no es split no se cuenta dos veces", () => {
+  // `sale_payments` de una venta `credito` trae su propia fila: el total ya la cubre.
+  const credit = creditBySale(lista, [{ sale_id: "b", amount: 50 }, { sale_id: "zzz", amount: 9 }]);
+  assert.deepEqual([...credit], [["b", 50]]);
+});
+
+test("Ventas: una fiada anulada no se resalta (ya no debe nada)", () => {
+  assert.equal(saleCreditOwed({ status: "completed", credit_amount: 50 }), 50);
+  assert.equal(saleCreditOwed({ status: "void", credit_amount: 50 }), 0);
+});
+
+test("Ventas: la exportación lleva la columna Fiado solo si se pide", () => {
+  const sale = { status: "completed", credit_amount: 50, total: 80 } as SaleListItem;
+  assert.ok(!salesExportColumns(() => "x").some((c) => c.header === "Fiado"));
+  const fiado = salesExportColumns(() => "x", undefined, true, true).find((c) => c.header === "Fiado")!;
+  assert.equal(fiado.value(sale), 50);
+  assert.equal(fiado.value({ ...sale, status: "void" }), 0);
 });
