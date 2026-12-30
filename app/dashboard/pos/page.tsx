@@ -12,6 +12,7 @@ import { useShiftsStore } from "@/stores/shifts.store";
 import { useProfile } from "@/components/ProfileProvider";
 import { OpenShiftModal } from "@/components/shift/OpenShiftModal";
 import { CloseShiftModal } from "@/components/shift/CloseShiftModal";
+import { openDrawerForCash } from "@/lib/ventex-cajon-cash";
 import { WithdrawalModal } from "@/components/shift/WithdrawalModal";
 import {
   clearOwnerShiftSkip,
@@ -1313,6 +1314,7 @@ function POSContent() {
             ownerUsesShifts={ownerUsesShifts && currentShiftResolved}
             onOpenShift={() => setIsOpenShiftOpen(true)}
             onOpenWithdrawal={() => setIsWithdrawalOpen(true)}
+            onOpenDrawer={cajonEnabled ? () => openDrawerForCash({ confirm: true }) : null}
             openCloseShift={openCloseShift}
             topSlot={
               hasAppointments ? (

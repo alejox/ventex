@@ -14,6 +14,11 @@ interface ShiftsState {
   currentShiftResolved: boolean;
   /** Historial de turnos del negocio (vista del dueño). */
   shifts: Shift[];
+  /**
+   * Lo fiado de cada turno del historial, por id. `sales_total` es lo vendido;
+   * esto dice cuánto de eso no entró a caja. Vacío mientras carga o si falla.
+   */
+  shiftCredit: Record<string, number>;
   loading: boolean;
   submitting: boolean;
   error: string | null;
@@ -43,6 +48,7 @@ export const useShiftsStore = create<ShiftsState>((set) => ({
   currentShift: null,
   currentShiftResolved: false,
   shifts: [],
+  shiftCredit: {},
   loading: false,
   submitting: false,
   error: null,
@@ -135,6 +141,13 @@ export const useShiftsStore = create<ShiftsState>((set) => ({
     try {
       const shifts = await shiftsService.fetchShifts();
       set({ shifts, loading: false });
+      // Aparte y sin bloquear la tabla: es un dato de lectura del historial.
+      // Si falla, la columna Ventas queda como antes.
+      const closed = shifts.filter((s) => s.status !== "open").map((s) => s.id);
+      void shiftsService
+        .fetchShiftsCredit(closed)
+        .then((shiftCredit) => set({ shiftCredit }))
+        .catch(() => {});
     } catch (e) {
       set({ error: toMessage(e), loading: false });
     }

@@ -30,6 +30,7 @@ import { CollectionEmpty, CollectionError, CollectionFilteredEmpty, CollectionLo
 import type { MoneyFormatter } from "@/lib/money";
 import { subMoney } from "@/lib/money-sum";
 import { creditBySale } from "@/lib/sale-payments";
+import { openDrawerForCash } from "@/lib/ventex-cajon-cash";
 import { useFormatMoney } from "@/lib/useMoney";
 import { notifySuccess, notifyWarning } from "@/lib/notifications";
 import { PosReceipt } from "@/components/PosReceipt";
@@ -402,6 +403,8 @@ export default function SalesPage() {
     if (!result) return;
     setVoidConfirm(false);
     setVoidReason("");
+    // Hay que devolverle efectivo al cliente: el cajón se abre solo.
+    if ((result.cashRefund || cash) > 0) openDrawerForCash();
     if (result.cashRefundUnrecorded) {
       // El turno de la venta ya cerró y quien anuló no tenía turno abierto: la
       // base anuló igual, pero esa plata no salió de ninguna caja en Ventex.

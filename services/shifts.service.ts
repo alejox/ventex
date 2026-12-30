@@ -1,6 +1,6 @@
 import { createClient } from "@/utils/supabase/client";
 import { fetchAllRows } from "@/services/finance.service";
-import { paymentBreakdown, type PaidSaleRow, type PaymentBreakdown } from "@/lib/sale-payments";
+import { creditByGroup, paymentBreakdown, type PaidSaleRow, type PaymentBreakdown } from "@/lib/sale-payments";
 
 // ---- Tipos del dominio de turnos (caja de empleados) ----
 
@@ -190,6 +190,33 @@ export async function fetchShiftPaymentBreakdown(shiftId: string): Promise<Payme
       .range(from, to),
   );
   return paymentBreakdown(rows as unknown as PaidSaleRow[]);
+}
+
+/**
+ * Cuánto se fió en cada turno, por id de turno (los que no fiaron no salen).
+ *
+ * `shifts.sales_total` guarda lo VENDIDO, con lo fiado adentro, y
+ * `totals_by_method` no reparte los pagos divididos. Para el historial alcanza
+ * con leer las ventas que pueden tener fiado (`credito` y `split`) de los
+ * turnos listados: son pocas filas aunque el turno haya vendido mucho.
+ */
+export async function fetchShiftsCredit(shiftIds: readonly string[]): Promise<Record<string, number>> {
+  if (shiftIds.length === 0) return {};
+  const supabase = createClient();
+  const rows = await fetchAllRows((from, to) =>
+    supabase
+      .from("sales")
+      .select("id, shift_id, total, payment_method, sale_payments(payment_method, amount)")
+      .in("shift_id", [...shiftIds])
+      .in("payment_method", ["credito", "split"])
+      .eq("status", "completed")
+      .order("id")
+      .range(from, to),
+  );
+  return creditByGroup(
+    rows as unknown as (PaidSaleRow & { shift_id: string | null })[],
+    (sale) => sale.shift_id,
+  );
 }
 
 /** Historial de turnos del negocio (RLS limita al tenant). */

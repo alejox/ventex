@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { creditBySale, paymentBreakdown, salePaymentParts } from "../lib/sale-payments";
+import { creditByGroup, creditBySale, paymentBreakdown, salePaymentParts } from "../lib/sale-payments";
 import { saleCreditOwed, salesExportColumns, type SaleListItem } from "../services/sales.service";
 import { shiftCloseReport, shiftSalesRows } from "../lib/pos-shift-close";
 import { todaySalesOf } from "../services/finance.service";
@@ -164,4 +164,18 @@ test("Ventas: la exportación lleva la columna Fiado solo si se pide", () => {
   const fiado = salesExportColumns(() => "x", undefined, true, true).find((c) => c.header === "Fiado")!;
   assert.equal(fiado.value(sale), 50);
   assert.equal(fiado.value({ ...sale, status: "void" }), 0);
+});
+
+// --- Historial de turnos: cuánto se fió en cada uno ---------------------------
+
+test("Turnos: lo fiado se agrupa por turno, con los pagos divididos repartidos", () => {
+  const ventas = [
+    { ...efectivo, shift_id: "t1" },
+    { ...fiado, shift_id: "t1" },
+    { ...mixta, shift_id: "t1" },
+    { ...fiadoViejo, shift_id: "t2" },
+    { ...tarjetaVieja, shift_id: "t3" },
+    { ...fiado, shift_id: null },
+  ];
+  assert.deepEqual(creditByGroup(ventas, (v) => v.shift_id), { t1: 100, t2: 20 });
 });
