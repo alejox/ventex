@@ -38,7 +38,7 @@ import { PosReceipt } from "@/components/PosReceipt";
 import { RecentSalesModal } from "@/components/RecentSalesModal";
 import { DiscountModal } from "@/components/DiscountModal";
 import { SaleConfigModal } from "@/components/SaleConfigModal";
-import { notifySuccess, notifyWarning, notifyError } from "@/lib/notifications";
+import { notifySuccess, notifyWarning, notifyError, notifyWarningWithAction } from "@/lib/notifications";
 import { useOfflineSync } from "@/lib/useOfflineSync";
 import { PosCatalog } from "./components/PosCatalog";
 import { looksLikeScannerCode, resolveCatalogCode } from "./components/catalog-code";
@@ -63,6 +63,8 @@ import { effectiveTendered } from "@/lib/pos-cash";
 import { discountBreakdown } from "@/lib/pos-discount-breakdown";
 import { useCashDrawerStore } from "@/stores/cash-drawer.store";
 import { canKickWith } from "@/lib/cash-drawer";
+import { useVentexCajonStore } from "@/stores/ventex-cajon.store";
+import { saleFailureHint, type DrawerAgentResult } from "@/lib/ventex-cajon";
 import {
   fetchCustomerPromoTarget,
   availableReward,
@@ -102,6 +104,24 @@ const UNDO_CLEAR_MS = 5000;
  * puntos, sin conexión no se aplica ni se cobra con él puesto.
  */
 const PREMIO_OFFLINE_MSG = "Sin conexión no se puede canjear el premio. Quítalo antes de cobrar o espera a que vuelva la conexión.";
+
+/**
+ * Ventex Cajón no abrió. La venta YA quedó: esto es un aviso al costado, con
+ * "Reintentar" por si fue el cable o el programa cerrado.
+ */
+function notifyCajonFailure(result: Extract<DrawerAgentResult, { ok: false }>) {
+  notifyWarningWithAction("No se pudo abrir el cajón", saleFailureHint(result.error), {
+    label: "Reintentar",
+    onClick: () => {
+      void useVentexCajonStore
+        .getState()
+        .retry()
+        .then((retried) => {
+          if (!retried.ok) notifyCajonFailure(retried);
+        });
+    },
+  });
+}
 
 export default function POSPage() {
   return <Suspense fallback={<p role="status" className="p-6 text-on-surface-variant">Cargando punto de venta…</p>}><POSContent /></Suspense>;
@@ -881,7 +901,24 @@ function POSContent() {
     //
     // `ready` es la condición que evita el ruido: una terminal sin cajón
     // configurado no tiene por qué comerse un cartel de error en cada venta.
-    openCashDrawerOnSale();
+    //
+    // Con Ventex Cajón encendido en este dispositivo, él es el que abre (solo
+    // si entró efectivo) y la apertura del navegador no corre: abriría dos
+    // veces, y en la vía "por impresión" sacaría el diálogo en cada venta.
+    const cajon = useVentexCajonStore.getState();
+    if (cajon.isAutoOpenEnabled()) {
+      cajon.openAfterSale({
+        outcome,
+        paymentMethod: soldPayment.paymentMethod,
+        splits: soldPayment.splits,
+        // En `queued` todavía no hay id del servidor; uno nuevo sirve igual,
+        // porque esta llamada se hace una sola vez por venta.
+        requestId: saleId ?? crypto.randomUUID(),
+        onFailure: notifyCajonFailure,
+      });
+    } else {
+      openCashDrawerOnSale();
+    }
 
     // La cita queda COMPLETADA. Si tenía cliente ya lo hizo el trigger de la
     // base; esto cubre la que no lo tenía. En "queued" no hay venta todavía:

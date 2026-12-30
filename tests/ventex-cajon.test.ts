@@ -1,0 +1,238 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  AGENT_TIMEOUT,
+  AGENT_UNREACHABLE,
+  openDrawerAfterSale,
+  parseAgentResponse,
+  parseAutoOpen,
+  saleIncludesCash,
+  testFailureHelp,
+  VENTEX_CAJON_URL,
+  type DrawerAgentResult,
+} from "../lib/ventex-cajon";
+import { openCashDrawer, testCashDrawer } from "../services/ventex-cajon.service";
+
+/** Registra cada llamada a Ventex Cajón y contesta lo que se le pida. */
+function fakeAgent(result: DrawerAgentResult = { ok: true, duplicate: false }) {
+  const calls: string[] = [];
+  return {
+    calls,
+    open: async (requestId: string) => {
+      calls.push(requestId);
+      return result;
+    },
+  };
+}
+
+/** Deja correr las promesas que `openDrawerAfterSale` lanza sin esperar. */
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+const base = {
+  enabled: true,
+  outcome: "sold" as const,
+  paymentMethod: "efectivo" as const,
+  splits: [],
+  requestId: "venta-1",
+  onFailure: () => {},
+};
+
+test("Venta en efectivo: UNA llamada, con el id de la venta", async () => {
+  const agent = fakeAgent();
+  const called = openDrawerAfterSale({ ...base, open: agent.open });
+  await flush();
+  assert.equal(called, true);
+  assert.deepEqual(agent.calls, ["venta-1"]);
+});
+
+test("Pago mixto con efectivo también abre", async () => {
+  const agent = fakeAgent();
+  openDrawerAfterSale({
+    ...base,
+    paymentMethod: "tarjeta",
+    splits: [
+      { payment_method: "tarjeta", amount: 10000 },
+      { payment_method: "efectivo", amount: 5000 },
+    ],
+    open: agent.open,
+  });
+  await flush();
+  assert.equal(agent.calls.length, 1);
+});
+
+test("Solo tarjeta, solo transferencia o fiado: ninguna llamada", async () => {
+  for (const paymentMethod of ["tarjeta", "transferencia", "credito"] as const) {
+    const agent = fakeAgent();
+    assert.equal(openDrawerAfterSale({ ...base, paymentMethod, open: agent.open }), false);
+    await flush();
+    assert.deepEqual(agent.calls, [], paymentMethod);
+  }
+});
+
+test("Pago mixto SIN efectivo: ninguna llamada aunque la pestaña diga efectivo", async () => {
+  // Con splits manda el detalle: el método de la pestaña queda en el que estaba.
+  const agent = fakeAgent();
+  openDrawerAfterSale({
+    ...base,
+    paymentMethod: "efectivo",
+    splits: [
+      { payment_method: "tarjeta", amount: 10000 },
+      { payment_method: "transferencia", amount: 5000 },
+      { payment_method: "efectivo", amount: 0 },
+    ],
+    open: agent.open,
+  });
+  await flush();
+  assert.deepEqual(agent.calls, []);
+});
+
+test("Opción apagada: ninguna llamada, ni siquiera en efectivo", async () => {
+  const agent = fakeAgent();
+  assert.equal(openDrawerAfterSale({ ...base, enabled: false, open: agent.open }), false);
+  await flush();
+  assert.deepEqual(agent.calls, []);
+});
+
+test("Venta que no se guardó: ninguna llamada", async () => {
+  const agent = fakeAgent();
+  assert.equal(openDrawerAfterSale({ ...base, outcome: "failed", open: agent.open }), false);
+  await flush();
+  assert.deepEqual(agent.calls, []);
+});
+
+test("Venta guardada sin conexión (queued): abre igual — Ventex Cajón es local", async () => {
+  const agent = fakeAgent();
+  openDrawerAfterSale({ ...base, outcome: "queued", open: agent.open });
+  await flush();
+  assert.equal(agent.calls.length, 1);
+});
+
+test("Ventex Cajón cerrado: la venta sigue y sale el aviso", async () => {
+  const failures: string[] = [];
+  const called = openDrawerAfterSale({
+    ...base,
+    open: async () => ({ ok: false, error: AGENT_UNREACHABLE, message: null }),
+    onFailure: (r) => failures.push(r.error),
+  });
+  // No espera al cajón: devuelve sin haber visto la respuesta.
+  assert.equal(called, true);
+  assert.deepEqual(failures, []);
+  await flush();
+  assert.deepEqual(failures, [AGENT_UNREACHABLE]);
+});
+
+test("Ni un `open` que lance ni un aviso que lance llegan a la venta", async () => {
+  assert.doesNotThrow(() =>
+    openDrawerAfterSale({
+      ...base,
+      open: async () => {
+        throw new Error("boom");
+      },
+    }),
+  );
+  assert.doesNotThrow(() =>
+    openDrawerAfterSale({
+      ...base,
+      open: async () => ({ ok: false, error: "printer_timeout", message: null }),
+      onFailure: () => {
+        throw new Error("toast roto");
+      },
+    }),
+  );
+  await flush();
+});
+
+test("La opción arranca apagada en un dispositivo nuevo", () => {
+  assert.equal(parseAutoOpen(null), false);
+  assert.equal(parseAutoOpen(""), false);
+  assert.equal(parseAutoOpen("true"), false);
+  assert.equal(parseAutoOpen("1"), true);
+});
+
+test("saleIncludesCash", () => {
+  assert.equal(saleIncludesCash("efectivo", []), true);
+  assert.equal(saleIncludesCash("tarjeta", []), false);
+});
+
+test("Respuestas de Ventex Cajón", () => {
+  assert.deepEqual(parseAgentResponse(true, { ok: true, opened: true }), { ok: true, duplicate: false });
+  assert.deepEqual(parseAgentResponse(true, { ok: true, duplicate: true }), { ok: true, duplicate: true });
+  assert.deepEqual(parseAgentResponse(false, { ok: false, error: "printer_not_found", message: "x" }), {
+    ok: false,
+    error: "printer_not_found",
+    message: "x",
+  });
+  // Un 500 que dice ok:true no es un éxito; un cuerpo raro tampoco.
+  assert.equal(parseAgentResponse(false, { ok: true }).ok, false);
+  assert.deepEqual(parseAgentResponse(true, "hola"), { ok: false, error: "unknown", message: null });
+});
+
+// --- La llamada HTTP, con un fetch de mentira -------------------------------
+
+type FetchArgs = { url: string; init: RequestInit };
+
+function fakeFetch(handler: (args: FetchArgs) => Promise<Response>) {
+  const calls: FetchArgs[] = [];
+  const impl = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    return handler({ url, init });
+  }) as unknown as typeof fetch;
+  return { calls, impl };
+}
+
+test("POST a /drawer/open con requestId y pin 2", async () => {
+  const f = fakeFetch(async () => Response.json({ ok: true, opened: true }));
+  const r = await openCashDrawer("venta-9", { fetchImpl: f.impl });
+  assert.deepEqual(r, { ok: true, duplicate: false });
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].url, `${VENTEX_CAJON_URL}/drawer/open`);
+  assert.equal(f.calls[0].init.method, "POST");
+  assert.equal((f.calls[0].init.headers as Record<string, string>)["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(String(f.calls[0].init.body)), { requestId: "venta-9", pin: 2 });
+});
+
+test("Programa cerrado (fetch rechaza): no lanza, devuelve unreachable", async () => {
+  const f = fakeFetch(async () => {
+    throw new TypeError("Failed to fetch");
+  });
+  assert.deepEqual(await openCashDrawer("v", { fetchImpl: f.impl }), {
+    ok: false,
+    error: AGENT_UNREACHABLE,
+    message: null,
+  });
+});
+
+test("Se corta a los N ms: no lanza, devuelve timeout", async () => {
+  // Un fetch que solo termina cuando lo abortan, como uno colgado esperando el permiso.
+  const f = fakeFetch(
+    ({ init }) =>
+      new Promise((_, reject) => {
+        init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      }),
+  );
+  const started = Date.now();
+  const r = await openCashDrawer("v", { fetchImpl: f.impl, timeoutMs: 50 });
+  assert.deepEqual(r, { ok: false, error: AGENT_TIMEOUT, message: null });
+  assert.ok(Date.now() - started < 1000);
+});
+
+test("Respuesta sin JSON: falla, no lanza", async () => {
+  const f = fakeFetch(async () => new Response("<html>", { status: 502 }));
+  assert.equal((await openCashDrawer("v", { fetchImpl: f.impl })).ok, false);
+});
+
+test("Probar cajón: requestId nuevo en cada prueba", async () => {
+  const f = fakeFetch(async () => Response.json({ ok: true, opened: true }));
+  await testCashDrawer({ fetchImpl: f.impl });
+  await testCashDrawer({ fetchImpl: f.impl });
+  const ids = f.calls.map((c) => JSON.parse(String(c.init.body)).requestId);
+  assert.equal(ids.length, 2);
+  assert.notEqual(ids[0], ids[1]);
+});
+
+test("La ayuda de la prueba explica el permiso del sitio y que el programa esté abierto", () => {
+  const help = testFailureHelp({ ok: false, error: AGENT_UNREACHABLE, message: null });
+  assert.match(help, /Ventex Cajón esté abierto/);
+  assert.match(help, /permiso/);
+  assert.match(help, /red local/);
+});
