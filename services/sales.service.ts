@@ -425,6 +425,51 @@ export async function fetchSales(
 }
 
 /**
+ * La venta con ese número, en TODO el historial.
+ *
+ * Va aparte de `sales_page` a propósito: quien busca "la venta 1234" tiene el
+ * recibo en la mano y la quiere encontrar sin importar el período ni los
+ * filtros que estén puestos — el historial abre en "Este mes" y una venta de
+ * hace tres meses no aparecería nunca. Es una lectura directa de `sales` con
+ * su RLS (el mismo alcance que `sales_page`, que es SECURITY INVOKER), así
+ * que no necesita migración.
+ */
+export async function fetchSaleByNumber(saleNumber: number): Promise<SalesPage> {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("sales")
+    .select(
+      "id, sale_number, created_at, payment_method, transfer_method, card_method, status, subtotal, discount_amount, tax_amount, total, customers(full_name), sale_items(count)",
+    )
+    .eq("sale_number", saleNumber)
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+
+  const items: SaleListItem[] = ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+    id: r.id as string,
+    sale_number: Number(r.sale_number ?? 0),
+    created_at: r.created_at as string,
+    customer_name: one<{ full_name: string }>(r.customers as never)?.full_name ?? null,
+    payment_method: r.payment_method as string,
+    transfer_method: (r.transfer_method as string) ?? null,
+    card_method: (r.card_method as string) ?? null,
+    status: r.status as string,
+    subtotal: Number(r.subtotal ?? 0),
+    discount_amount: Number(r.discount_amount ?? 0),
+    tax_amount: Number(r.tax_amount ?? 0),
+    total: Number(r.total ?? 0),
+    item_count: Number(one<{ count: number }>(r.sale_items as never)?.count ?? 0),
+    item_units: 0,
+    item_total: 0,
+    credit_amount: 0,
+  }));
+
+  const credit = creditBySale(items, await fetchSplitCreditParts(items));
+  for (const item of items) item.credit_amount = credit.get(item.id) ?? 0;
+  return { items, total: items.length };
+}
+
+/**
  * Los tramos fiados de los pagos divididos de una página. `sales_page` solo
  * dice "split"; cuánto de eso quedó debiendo está en `sale_payments`. De a 100
  * ids: la exportación pide páginas de 1.000 y no entran en una URL.
@@ -661,6 +706,12 @@ export async function voidSale(saleId: string, reason?: string): Promise<VoidSal
 export interface SaleReceiptExtras {
   saleNumber: number;
   customer: { full_name: string; doc_type: string | null; identification: string | null } | null;
+  /**
+   * `customers.credit_balance` de HOY: lo que el cliente debe en total, no lo
+   * que quedó de esta venta (los abonos bajan el saldo, no una venta). null =
+   * venta sin cliente.
+   */
+  customerBalance?: number | null;
   /** Filas de `sale_payments`. Una venta de total 0 no tiene ninguna. */
   payments: {
     payment_method: string;
@@ -725,15 +776,18 @@ export async function fetchSaleReceiptExtras(saleId: string): Promise<SaleReceip
   const { data, error } = await supabase
     .from("sales")
     .select(
-      "sale_number, customers(full_name, doc_type, identification), sale_payments(payment_method, amount, transfer_method, card_method, created_at)",
+      "sale_number, customers(full_name, doc_type, identification, credit_balance), sale_payments(payment_method, amount, transfer_method, card_method, created_at)",
     )
     .eq("id", saleId)
     .single();
   if (error) throw error;
   const raw = data as Record<string, unknown>;
-  const customer = one<{ full_name: string; doc_type: string | null; identification: string | null }>(
-    raw.customers,
-  );
+  const customer = one<{
+    full_name: string;
+    doc_type: string | null;
+    identification: string | null;
+    credit_balance?: number | null;
+  }>(raw.customers);
   const rawPayments = (Array.isArray(raw.sale_payments) ? raw.sale_payments : []) as Record<string, unknown>[];
   const payments = [...rawPayments]
     .sort((a, b) => String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")))
@@ -752,6 +806,7 @@ export async function fetchSaleReceiptExtras(saleId: string): Promise<SaleReceip
           identification: customer.identification ?? null,
         }
       : null,
+    customerBalance: customer?.credit_balance == null ? null : Number(customer.credit_balance),
     payments,
   };
 }

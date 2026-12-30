@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useMemo, useRef, useState } from "react";
+import { parseSaleNumberQuery } from "@/lib/sale-search";
 import { Modal } from "@/components/ui/Modal";
 
 /**
@@ -14,6 +15,9 @@ import { Modal } from "@/components/ui/Modal";
  * La lista de comandos la arma el shell con la salida de `visibleNavItems` /
  * `workerNavItems`: este componente no decide visibilidad, solo filtra y navega.
  */
+
+/** Ruta del historial de Ventas: a donde lleva el atajo "Abrir la venta N.º". */
+const SALES_HREF = "/dashboard/sales";
 
 export interface PaletteCommand {
   id: string;
@@ -43,6 +47,20 @@ export function normalizeSearch(text: string): string {
 export function filterCommands(commands: PaletteCommand[], query: string): PaletteCommand[] {
   const q = normalizeSearch(query);
   if (!q) return commands;
+  // Un número (o "#123", "venta 123") es el N.º de una venta: el atajo va
+  // primero, y solo si esta persona tiene el historial de Ventas en su menú.
+  const saleNumber = parseSaleNumberQuery(query);
+  const sales = saleNumber == null ? undefined : commands.find((c) => c.href === SALES_HREF);
+  const saleShortcut: PaletteCommand[] = sales
+    ? [
+        {
+          id: `sale-number-${saleNumber}`,
+          label: `Abrir la venta N.º ${saleNumber}`,
+          href: `${SALES_HREF}?venta=${saleNumber}`,
+          group: sales.group ?? null,
+        },
+      ]
+    : [];
   const scored: { command: PaletteCommand; score: number; index: number }[] = [];
   commands.forEach((command, index) => {
     const label = normalizeSearch(command.label);
@@ -55,9 +73,10 @@ export function filterCommands(commands: PaletteCommand[], query: string): Palet
     else if (keywords.some((k) => k.startsWith(q) || k.includes(q)) || group.includes(q)) score = 1;
     if (score > 0) scored.push({ command, score, index });
   });
-  return scored
-    .sort((a, b) => b.score - a.score || a.index - b.index)
-    .map(({ command }) => command);
+  return [
+    ...saleShortcut,
+    ...scored.sort((a, b) => b.score - a.score || a.index - b.index).map(({ command }) => command),
+  ];
 }
 
 /** Sinónimos por id de ítem del menú. Lo que no está acá se busca solo por nombre. */
@@ -189,7 +208,7 @@ function OpenPalette({
             setActive(0);
           }}
           onKeyDown={onKeyDown}
-          placeholder="Escribe el nombre de una sección…"
+          placeholder="Escribe una sección o el N.º de una venta…"
           className="w-full rounded-xl border border-outline-variant bg-surface-container px-4 py-3 text-base text-on-surface placeholder:text-on-surface-variant/80 focus:border-primary-ink focus:outline-none focus:ring-2 focus:ring-primary-ink/25 sm:text-sm"
         />
         <p className="mt-2 text-[11px] text-on-surface-variant">
