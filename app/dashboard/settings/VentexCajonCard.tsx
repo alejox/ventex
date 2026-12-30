@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { Switch } from "@/components/ui/Switch";
 import { Button } from "@/components/ui/Button";
-import { testFailureHelp } from "@/lib/ventex-cajon";
+import { SALE_TIMEOUT_MS, testFailureHelp } from "@/lib/ventex-cajon";
 import { useVentexCajonStore } from "@/stores/ventex-cajon.store";
 
 /**
@@ -71,7 +71,10 @@ export function VentexCajonCard() {
           >
             {lastTest.ok ? (
               <p className="text-sm text-on-surface">
-                Listo: Ventex Cajón respondió y mandó a abrir el cajón.
+                Listo: Ventex Cajón respondió en {(lastTest.ms / 1000).toLocaleString("es-CO", { maximumFractionDigits: 1 })} s
+                y mandó a abrir el cajón.
+                {lastTest.ms > SALE_TIMEOUT_MS &&
+                  " Ojo: al vender se esperan solo 3 s, así que en las ventas puede salir el aviso de que no respondió a tiempo."}
               </p>
             ) : (
               <>

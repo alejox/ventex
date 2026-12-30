@@ -79,7 +79,8 @@ export function saleFailureHint(error: string): string {
     case AGENT_UNREACHABLE:
       return "Revisa que Ventex Cajón esté abierto en este PC.";
     default:
-      return "La venta quedó guardada. Ábrelo con la llave si lo necesitas.";
+      // El código va a la vista: es lo que permite saber qué pasó sin abrir la consola.
+      return `Ventex Cajón no pudo abrirlo (${error}).`;
   }
 }
 

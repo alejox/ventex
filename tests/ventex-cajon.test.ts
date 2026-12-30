@@ -236,3 +236,58 @@ test("La ayuda de la prueba explica el permiso del sitio y que el programa esté
   assert.match(help, /permiso/);
   assert.match(help, /red local/);
 });
+
+// --- Estado que muestra el modal de éxito -----------------------------------
+
+test("El modal de éxito se entera de qué pasó con el cajón", async (t) => {
+  const { useVentexCajonStore } = await import("../stores/ventex-cajon.store");
+  const g = globalThis as Record<string, unknown>;
+  const prevStorage = g.localStorage;
+  const prevFetch = g.fetch;
+  const store = new Map<string, string>([["ventex.cajonLocal.autoOpen", "1"]]);
+  g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) };
+  t.after(() => {
+    g.localStorage = prevStorage;
+    g.fetch = prevFetch;
+  });
+  const sale = (paymentMethod: "efectivo" | "tarjeta") =>
+    useVentexCajonStore.getState().openAfterSale({
+      outcome: "sold",
+      paymentMethod,
+      splits: [],
+      requestId: crypto.randomUUID(),
+      onFailure: () => {},
+    });
+
+  let calls = 0;
+  g.fetch = async () => {
+    calls++;
+    return Response.json({ ok: true, opened: true });
+  };
+  assert.equal(sale("efectivo"), true);
+  assert.equal(useVentexCajonStore.getState().saleDrawer.status, "opening");
+  await flush();
+  assert.equal(useVentexCajonStore.getState().saleDrawer.status, "opened");
+  assert.equal(calls, 1);
+
+  // Tarjeta con la opción encendida: no llama y el modal lo dice.
+  assert.equal(sale("tarjeta"), false);
+  assert.equal(useVentexCajonStore.getState().saleDrawer.status, "skipped");
+  assert.equal(calls, 1);
+
+  // Programa cerrado: falla con el código, que el modal traduce.
+  g.fetch = async () => {
+    throw new TypeError("Failed to fetch");
+  };
+  sale("efectivo");
+  await flush();
+  const st = useVentexCajonStore.getState().saleDrawer;
+  assert.equal(st.status, "failed");
+  assert.equal(st.status === "failed" && st.error, AGENT_UNREACHABLE);
+
+  // "Reintentar" con el programa ya abierto deja el estado en abierto.
+  g.fetch = async () => Response.json({ ok: true, opened: true });
+  const r = await useVentexCajonStore.getState().retry();
+  assert.equal(r.ok, true);
+  assert.equal(useVentexCajonStore.getState().saleDrawer.status, "opened");
+});
