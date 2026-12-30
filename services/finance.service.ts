@@ -96,7 +96,28 @@ export interface TodaySales {
   count: number;
   /** Ventas con total > 0: el divisor del ticket promedio (ver `ticketCount`). */
   ticketCount: number;
+  /** Lo VENDIDO (facturado), con lo fiado adentro. */
   revenue: number;
+  /** Lo que entró al vender: `revenue` menos lo fiado. */
+  collected: number;
+  /** Lo que se fió hoy (no es plata recibida). */
+  credit: number;
+}
+
+/**
+ * El pulso del día. Lo fiado sigue contando como venta —salió mercadería— pero
+ * se separa de lo cobrado: mostrar solo el total se lee como plata recibida.
+ */
+export function todaySalesOf(rows: readonly (SaleCashRow & { total: number | string })[]): TodaySales {
+  const revenue = sumMoney(rows.map((r) => r.total));
+  const collected = sumMoney(rows.map(saleCashReceived));
+  return {
+    count: rows.length,
+    ticketCount: rows.filter((r) => Number(r.total) > 0).length,
+    revenue,
+    collected,
+    credit: sumMoney([revenue, -collected]),
+  };
 }
 
 /** Ticket promedio: facturado ÷ ventas con total > 0. Cero si no hubo ninguna. */
@@ -233,18 +254,14 @@ export async function fetchTodaySales(tz?: string): Promise<TodaySales> {
   const rows = await fetchAllRows((from, to) =>
     supabase
       .from("sales")
-      .select("id, total")
+      .select("id, total, payment_method, sale_payments(payment_method, amount)")
       .gte("created_at", midnight.toISOString())
       .eq("status", "completed")
       .order("id")
       .range(from, to),
   );
 
-  return {
-    count: rows.length,
-    ticketCount: rows.filter((r) => Number(r.total) > 0).length,
-    revenue: sumMoney(rows.map((r) => r.total)),
-  };
+  return todaySalesOf(rows as unknown as SaleCashRow[]);
 }
 
 /**

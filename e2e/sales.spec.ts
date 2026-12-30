@@ -25,8 +25,8 @@ test.describe("Historial de Ventas", () => {
     }
   });
 
-  test("muestra la tarjeta de Ingresos (completadas)", async ({ page }) => {
-    const ingresos = page.getByText("Ingresos (completadas)");
+  test("muestra la tarjeta de Vendido (completadas)", async ({ page }) => {
+    const ingresos = page.getByText("Vendido (completadas)");
     if (await ingresos.isVisible()) {
       await expect(ingresos).toBeVisible();
     }

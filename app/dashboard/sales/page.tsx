@@ -27,6 +27,7 @@ import { getCardMethodName } from "@/config/cardMethods";
 import { DataTable, type DataColumn } from "@/components/DataTable";
 import { CollectionEmpty, CollectionError, CollectionFilteredEmpty, CollectionLoading } from "@/components/CollectionState";
 import type { MoneyFormatter } from "@/lib/money";
+import { subMoney } from "@/lib/money-sum";
 import { useFormatMoney } from "@/lib/useMoney";
 import { notifySuccess, notifyWarning } from "@/lib/notifications";
 import { PosReceipt } from "@/components/PosReceipt";
@@ -637,10 +638,21 @@ export default function SalesPage() {
           : [
               { label: "Ventas totales", value: summary ? summary.sales_count : "—", tint: "bg-primary/10 text-primary-ink", Icon: IconShoppingCart },
               { label: "Completadas", value: summary ? summary.completed_count : "—", tint: "bg-success/10 text-success", Icon: IconWallet },
-              { label: "Ingresos (completadas)", value: summary ? fmtMoney(summary.revenue) : "—", tint: "bg-[#3b82f6]/10 text-[#3b82f6]", Icon: IconWallet },
+              // "Vendido", no "Ingresos": incluye lo fiado, que no es plata
+              // recibida. Si hubo fiado en el período se dice cuánto se cobró.
+              {
+                label: "Vendido (completadas)",
+                value: summary ? fmtMoney(summary.revenue) : "—",
+                note:
+                  summary && summary.credit_total != null && summary.credit_total > 0
+                    ? `Cobrado ${fmtMoney(subMoney(summary.revenue, summary.credit_total))} · Fiado ${fmtMoney(summary.credit_total)}`
+                    : undefined,
+                tint: "bg-[#3b82f6]/10 text-[#3b82f6]",
+                Icon: IconWallet,
+              },
               { label: "Ticket promedio", value: summary ? fmtMoney(summary.avg_ticket) : "—", tint: "bg-warning/10 text-warning", Icon: IconTrendingUp },
             ]
-        ).map(({ label, value, tint, Icon }) => (
+        ).map(({ label, value, tint, Icon, note }: { label: string; value: string | number; tint: string; Icon: typeof IconWallet; note?: string }) => (
           <div
             key={label}
             className="bg-surface-container p-5 rounded-2xl border border-outline-variant/10 shadow-sm flex items-center justify-between gap-3"
@@ -651,6 +663,7 @@ export default function SalesPage() {
               <p className="text-xl lg:text-2xl font-black text-on-surface mt-1 tabular-nums tracking-tight truncate">
                 {value}
               </p>
+              {note && <p className="text-[11px] text-on-surface-variant mt-0.5">{note}</p>}
             </div>
             <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${tint}`}>
               <Icon className="w-6 h-6" />
