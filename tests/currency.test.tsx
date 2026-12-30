@@ -64,7 +64,6 @@ test("6. Fiados: etiqueta y estado de cuenta usan la moneda del negocio", () => 
     negocio: "La Tienda",
     balance: 50,
     sales: [],
-    payments: [],
     currency: "USD",
   });
   assert.match(msg, /Saldo pendiente: US\$\s50/);

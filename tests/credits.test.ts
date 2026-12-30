@@ -8,6 +8,7 @@ import {
   paymentAmountOf,
   creditAlertText,
   CREDIT_ALERT_DEFAULT,
+  pendingCreditSales,
   renderStatementMessage,
   STATEMENT_MAX_LINES,
 } from "../lib/credits";
@@ -122,19 +123,43 @@ const cuentaBase = {
     { sale_number: 12, created_at: "2026-08-20T15:00:00Z", credit_amount: 80000 },
     { sale_number: 15, created_at: "2026-08-25T15:00:00Z", credit_amount: 70000 },
   ],
-  payments: [{ created_at: "2026-08-26T15:00:00Z", amount: 20000 }],
   formatDate: fechaFija,
 };
 
-test("11. El estado de cuenta dice quién, cuánto y de dónde sale", () => {
+test("11. El estado de cuenta dice quién, cuánto y QUÉ debe", () => {
+  // Fió 80.000 (#12) y 70.000 (#15) y abonó 20.000: debe 130.000. Los abonos
+  // pagan lo más viejo primero, así que #15 sigue entera y de #12 quedan 60.000.
   const msg = renderStatementMessage({ ...cuentaBase, balance: 130000 });
   assert.ok(msg.includes("Juan"), "saluda al cliente por su nombre");
   assert.ok(msg.includes("La Tienda"), "dice de qué negocio es la cuenta");
   assert.ok(msg.includes("$\u00a0130.000"), "el saldo es el número que manda");
-  assert.ok(msg.includes("#12"), "lista la venta fiada");
-  assert.ok(msg.includes("$\u00a080.000"));
+  assert.ok(msg.includes("#15 · 25/08 · $\u00a070.000"));
+  assert.ok(msg.includes("#12 · 20/08 (te queda $\u00a060.000 de $\u00a080.000)"));
+  assert.ok(!msg.includes("Abonos"), "el historial de abonos no viaja en el cobro");
+});
+
+test("11b. Lo que ya pagó NO aparece en el mensaje", () => {
+  // Debe solo 70.000: eso es exactamente #15. #12 está paga y no se le cobra.
+  const msg = renderStatementMessage({ ...cuentaBase, balance: 70000 });
   assert.ok(msg.includes("#15"));
-  assert.ok(msg.includes("$\u00a020.000"), "y también lo que abonó");
+  assert.ok(!msg.includes("#12"), "la venta ya pagada no se lista");
+  assert.ok(!msg.includes("80.000"));
+});
+
+test("11c. pendingCreditSales reparte el saldo de lo más nuevo hacia atrás", () => {
+  const ventas = [
+    { sale_number: 3, created_at: "2026-08-03T00:00:00Z", credit_amount: 10.1 },
+    { sale_number: 2, created_at: "2026-08-02T00:00:00Z", credit_amount: 20.2 },
+    { sale_number: 1, created_at: "2026-08-01T00:00:00Z", credit_amount: 30.3 },
+  ];
+  assert.deepEqual(
+    pendingCreditSales(ventas, 25.3).map((s) => [s.sale_number, s.pending]),
+    [[3, 10.1], [2, 15.2]],
+  );
+  assert.deepEqual(pendingCreditSales(ventas, 0), []);
+  assert.deepEqual(pendingCreditSales(ventas, -5), []);
+  // Saldo mayor que lo fiado (p. ej. un saldo cargado a mano): se listan todas, completas.
+  assert.equal(pendingCreditSales(ventas, 100).length, 3);
 });
 
 test("12. El aviso interno NUNCA viaja en el mensaje al cliente", () => {
@@ -146,11 +171,12 @@ test("12. El aviso interno NUNCA viaja en el mensaje al cliente", () => {
 
 test("13. Sin deuda el mensaje es un comprobante, no un cobro", () => {
   // Mandarle 'Debe $0' al que terminó de pagar lee como si le siguieran
-  // cobrando. Al que saldó se le confirma que está al día.
+  // cobrando. Al que saldó se le confirma que está al día, sin su historial.
   const msg = renderStatementMessage({ ...cuentaBase, balance: 0 });
   assert.ok(msg.toLowerCase().includes("al día"));
   assert.ok(!msg.includes("Debe"));
-  assert.ok(!msg.includes("$\u00a00"), "no se le muestra un saldo en cero");
+  assert.ok(!msg.includes("$\u00a0"), "no lista montos de lo que ya pagó");
+  assert.ok(!msg.includes("#12") && !msg.includes("#15"));
 });
 
 test("14. El detalle se corta: un WhatsApp de 40 renglones no lo lee nadie", () => {
@@ -175,10 +201,8 @@ test("15. Un cliente sin movimientos no genera secciones vacías", () => {
     negocio: "La Tienda",
     balance: 50000,
     sales: [],
-    payments: [],
     formatDate: fechaFija,
   });
   assert.ok(msg.includes("$\u00a050.000"));
-  assert.ok(!msg.includes("Abonos"), "sin abonos no se imprime el encabezado");
-  assert.ok(!msg.includes("Se llevó fiado"));
+  assert.ok(!msg.includes("Compras pendientes"), "sin ventas no se imprime el encabezado");
 });
