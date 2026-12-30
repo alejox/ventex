@@ -118,6 +118,8 @@ interface PosState {
    */
   offers: ProductOffer[];
   taxRate: number;
+  /** `settings.weight_round_step`: redondeo hacia arriba de lo que se pesa. 0 = no. */
+  weightRoundStep: number;
   loading: boolean;
   error: string | null;
 
@@ -184,6 +186,12 @@ interface PosState {
    */
   addToCart: (item: CatalogItem, unitKind?: SaleUnitKind) => void;
   addToTab: (item: CatalogItem, tabId: string, unitKind?: SaleUnitKind) => void;
+  /**
+   * Pone en la cuenta lo que marcó la báscula. `add` suma al peso que ya había
+   * de ese producto (otra bolsa del mismo tomate); `replace` lo cambia (se
+   * volvió a pesar). Siempre es la línea suelta: una caja no se pesa.
+   */
+  addWeighed: (item: CatalogItem, quantity: number, mode?: "add" | "replace") => void;
   increment: (key: string) => void;
   decrement: (key: string) => void;
   setQuantity: (key: string, quantity: number) => void;
@@ -492,6 +500,7 @@ export const usePosStore = create<PosState>((set, get) => {
     staff: [],
     offers: [],
     taxRate: 0.19,
+    weightRoundStep: 0,
     loading: false,
     error: null,
 
@@ -533,10 +542,42 @@ export const usePosStore = create<PosState>((set, get) => {
     allowOversell: true,
     refreshPosConfig: async () => {
       try {
-        const { taxRate, includeTax, allowOversell } = await posService.fetchPosConfig();
+        const { taxRate, includeTax, allowOversell, weightRoundStep } = await posService.fetchPosConfig();
         const s = get();
         if (s.taxRate !== taxRate || s.includeTax !== includeTax || s.allowOversell !== allowOversell) {
           set({ taxRate, includeTax, allowOversell });
+        }
+        // El redondeo de lo que se pesa va estampado en cada ítem (ver
+        // `CatalogItem.round_step`). Se reestampa SIEMPRE con lo recién leído,
+        // no solo si el número guardado cambió: el catálogo se relee aparte
+        // (después de cada venta) y, si esa lectura del ajuste falló, sus
+        // ítems quedan sin paso aunque el del store diga otra cosa. Así el
+        // total en pantalla es el que cobra la base. `withRoundStep` devuelve
+        // la misma referencia si no hay nada que cambiar.
+        {
+          const cur = get();
+          let changed = cur.weightRoundStep !== weightRoundStep;
+          const catalog = cur.catalog.map((item) => {
+            const next = posService.withRoundStep(item, weightRoundStep);
+            if (next !== item) changed = true;
+            return next;
+          });
+          const tabs = cur.tabs.map((t) => {
+            let touched = false;
+            const cart = t.cart.map((l) => {
+              const item = posService.withRoundStep(l.item, weightRoundStep);
+              if (item === l.item) return l;
+              touched = true;
+              return { ...l, item };
+            });
+            if (!touched) return t;
+            changed = true;
+            return { ...t, cart };
+          });
+          if (changed) {
+            set({ weightRoundStep, catalog, tabs });
+            get().recomputeOffers();
+          }
         }
       } catch {
         // Sin red se sigue con lo último leído: la venta se encola igual.
@@ -552,7 +593,7 @@ export const usePosStore = create<PosState>((set, get) => {
     init: async () => {
       set({ loading: true, error: null });
       try {
-        const [catalog, customers, staff, config, executionContext, offers] = await Promise.all([
+        const [fetchedCatalog, customers, staff, config, executionContext, offers] = await Promise.all([
           posService.fetchCatalog(),
           posService.fetchCustomers(),
           posService.fetchStaff(),
@@ -566,7 +607,10 @@ export const usePosStore = create<PosState>((set, get) => {
         // Desglose de IVA y sobreventa son política del negocio y viven en
         // `settings` y el POS solo los lee: el IVA se configura en Datos de tu
         // negocio y `allowOversell` en Ajustes.
-        const { taxRate, includeTax, allowOversell } = config;
+        const { taxRate, includeTax, allowOversell, weightRoundStep } = config;
+        // Mismo paso de redondeo en todo el catálogo que el que guarda el
+        // store (ver `refreshPosConfig`).
+        const catalog = fetchedCatalog.map((item) => posService.withRoundStep(item, weightRoundStep));
         const state = get();
         const heldKey = heldTabsKey(executionContext);
         if (state.activeTabId === "") {
@@ -584,13 +628,13 @@ export const usePosStore = create<PosState>((set, get) => {
             now: new Date(),
           });
           if (restored) {
-            set({ catalog, customers, staff, offers, taxRate, includeTax, allowOversell, executionContext, loading: false, tabs: restored.tabs, activeTabId: restored.activeTabId });
+            set({ catalog, customers, staff, offers, taxRate, includeTax, allowOversell, weightRoundStep, executionContext, loading: false, tabs: restored.tabs, activeTabId: restored.activeTabId });
           } else {
             const firstTab = createDefaultTab(0, get);
-            set({ catalog, customers, staff, offers, taxRate, includeTax, allowOversell, executionContext, loading: false, tabs: [firstTab], activeTabId: firstTab.id });
+            set({ catalog, customers, staff, offers, taxRate, includeTax, allowOversell, weightRoundStep, executionContext, loading: false, tabs: [firstTab], activeTabId: firstTab.id });
           }
         } else {
-          set({ catalog, customers, staff, offers, taxRate, includeTax, allowOversell, executionContext, loading: false });
+          set({ catalog, customers, staff, offers, taxRate, includeTax, allowOversell, weightRoundStep, executionContext, loading: false });
         }
         // Desde acá cada cambio de pestañas se guarda bajo ESTA clave. Antes
         // de restaurar no se guarda nada: la pestaña vacía por defecto pisaría
@@ -727,6 +771,32 @@ export const usePosStore = create<PosState>((set, get) => {
           }
           return { ...t, cart: [...t.cart, { item, unitKind, quantity: 1, staffId: t.staffId ?? null }] };
         }),
+      }));
+      get().recomputeOffers();
+    },
+
+    addWeighed: (item, quantity, mode = "add") => {
+      if (!(quantity > 0)) return;
+      const s = get();
+      const key = lineKey(item.id, "unit");
+      const tab = s.tabs.find((t) => t.id === s.activeTabId);
+      const existing = tab?.cart.find((l) => keyOf(l) === key);
+      if (existing) {
+        // `setQuantity` ya avisa y topa contra el stock.
+        const target = mode === "add" ? Math.round((existing.quantity + quantity) * 1000) / 1000 : quantity;
+        get().setQuantity(key, target);
+        return;
+      }
+      if (oversells(item, "unit", quantity)) {
+        set({ stockAlert: oversellMessage(item, s.allowOversell) });
+        if (!s.allowOversell) return;
+      }
+      set((cur) => ({
+        tabs: cur.tabs.map((t) =>
+          t.id === cur.activeTabId
+            ? { ...t, cart: [...t.cart, { item, unitKind: "unit" as const, quantity, staffId: t.staffId ?? null }] }
+            : t,
+        ),
       }));
       get().recomputeOffers();
     },
@@ -1175,11 +1245,14 @@ export const usePosStore = create<PosState>((set, get) => {
         const shownTotal = posService.computeTotals(cart, before.taxRate, exempt, before.includeTax).total;
         await get().refreshPosConfig();
         const after = get();
-        const freshTotal = posService.computeTotals(cart, after.taxRate, exempt, after.includeTax).total;
+        // El carrito se relee del estado: si cambió el redondeo de lo que se
+        // pesa, `refreshPosConfig` reestampó sus ítems y `cart` quedó viejo.
+        const freshCart = after.tabs.find((t) => t.id === activeTab.id)?.cart ?? cart;
+        const freshTotal = posService.computeTotals(freshCart, after.taxRate, exempt, after.includeTax).total;
         if (freshTotal !== shownTotal) {
           set({
             submitting: false,
-            error: "La configuración de IVA del negocio cambió y el total de la venta se actualizó. Revísalo y vuelve a cobrar.",
+            error: "La configuración del negocio (IVA o redondeo) cambió y el total de la venta se actualizó. Revísalo y vuelve a cobrar.",
           });
           return "failed";
         }

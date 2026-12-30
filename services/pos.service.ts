@@ -2,6 +2,7 @@ import { createClient } from "@/utils/supabase/client";
 import { SERVICE_UNIT, tracksStock } from "@/services/inventory.service";
 import { createSaleWithFallback, checkoutDiscounts, type CheckoutDiscounts } from "@/lib/sale-discounts";
 import { saleTaxTotals } from "@/lib/sale-tax";
+import { normalizeRoundStep, weighedTotalCents } from "@/lib/weighed-price";
 
 // ---- Tipos del dominio del POS ----
 /** Un ítem del catálogo: producto (con stock) o servicio (sin stock). */
@@ -27,6 +28,16 @@ export interface CatalogItem {
   open_price: boolean;
   /** Si admite media unidad. Sale de la unidad de medida del producto. */
   allows_fractions: boolean;
+  /** Unidad de medida del producto ("kg", "lb", "Unidad"…). Los servicios no tienen. */
+  unit?: string | null;
+  /**
+   * Paso de redondeo del total de la línea (`settings.weight_round_step`),
+   * estampado SOLO en lo que se vende por peso o medida. 0/ausente = sin
+   * redondeo. Viaja en el ítem —y no como parámetro de cada cuenta— para que
+   * ningún lugar que calcule el total de una línea pueda olvidarlo: todos
+   * pasan por `lineGross`.
+   */
+  round_step?: number;
   category_name: string | null;
   /**
    * FK cruda a `categories`. A diferencia de `category_name` (para agrupar y
@@ -153,19 +164,59 @@ export function parseDiscountPercent(raw: string): number | null {
 }
 
 /**
+ * Paso de redondeo que le toca a ESTA línea. Solo lo que se vende por peso o
+ * medida y suelto: una caja tiene su precio fijo. Espejo de la condición del
+ * parche de `create_sale` (`allows_fractions` y `unit_kind <> 'package'`).
+ */
+export function lineRoundStep(line: Pick<CartLine, "item" | "unitKind">): number {
+  if (line.unitKind === "package" || !line.item.allows_fractions) return 0;
+  return normalizeRoundStep(line.item.round_step);
+}
+
+/**
+ * Lo que vale una línea ANTES de descuentos, en centavos: `line_total` de
+ * `create_sale`. Precio × cantidad a centavos (mitad hacia arriba) y, si el
+ * ítem se vende por peso y el negocio redondea, al múltiplo siguiente.
+ *
+ * Es el ÚNICO lugar que hace esta cuenta. `linePrice(l) * l.quantity` suelto
+ * en una pantalla es un bug: con redondeo da otro número que la base.
+ */
+export function lineGrossCents(line: CartLine): number {
+  return weighedTotalCents(linePrice(line), line.quantity, lineRoundStep(line));
+}
+
+/** `lineGrossCents` en pesos. */
+export function lineGross(line: CartLine): number {
+  return lineGrossCents(line) / 100;
+}
+
+/**
  * Descuento en plata de una línea, para un porcentaje YA validado.
  *
- * Va por `linePrice` y no por `item.price`: si no, una caja de $24.000 se
+ * Va por `lineGross` y no por `item.price`: si no, una caja de $24.000 se
  * descontaría como si valiera lo que vale la unidad suelta.
  */
 export function lineDiscountFor(line: CartLine, percent: number): number {
-  return (linePrice(line) * line.quantity * percent) / 100;
+  return (lineGross(line) * percent) / 100;
 }
 
 /** Unidades sueltas que consume una línea: una caja son N. */
 export function lineUnits(line: CartLine): number {
   if (line.unitKind === "package") return Math.max(line.item.units_per_package || 1, 1);
   return 1;
+}
+
+/**
+ * "N unidades" de la cuenta, para los contadores del POS. Lo que se pesa
+ * cuenta como UN artículo por línea: sumar 0,31 kg + 1 pan + 0,5 lb daba
+ * "1,81 unidades", un número que no es de nada.
+ */
+export function cartUnitCount(cart: readonly CartLine[]): number {
+  const total = cart.reduce(
+    (sum, l) => sum + (l.item.allows_fractions && l.unitKind !== "package" ? 1 : l.quantity),
+    0,
+  );
+  return Math.round(total * 1000) / 1000;
 }
 
 /** Clave de la línea en el carrito: el MISMO producto suelto y por caja son dos líneas. */
@@ -265,10 +316,9 @@ export interface CheckoutInput {
  * redondea para abajo, la base da 5000.00.
  */
 export function lineTotalCents(price: number, quantity: number): number {
-  const priceCents = Math.round((Number(price) || 0) * 100);
-  const qtyMilli = Math.round((Number(quantity) || 0) * 1000);
-  // Enteros exactos mientras precio × cantidad no pase de ~9·10^15.
-  return Math.round((priceCents * qtyMilli) / 1000);
+  // La aritmética vive en `weighedTotalCents` (que además redondea lo que se
+  // pesa); acá sin paso, que es la cuenta de siempre.
+  return weighedTotalCents(price, quantity, 0);
 }
 
 /** Tasa de IVA de una línea: la del producto o, si no tiene, la del negocio. */
@@ -283,7 +333,7 @@ export function lineTaxRate(line: CartLine, businessRate: number): number {
  * sale de los MISMOS centavos que recibe la base.
  */
 export function cartCheckoutDiscounts(cart: CartLine[]): CheckoutDiscounts {
-  return checkoutDiscounts(cart, (l) => linePrice(l) * l.quantity);
+  return checkoutDiscounts(cart, lineGross);
 }
 
 /**
@@ -317,7 +367,7 @@ export function computeTotals(
   // pagos no coincide".
   const discounts = cartCheckoutDiscounts(lines);
   const r = saleTaxTotals(
-    lines.map((l) => ({ grossCents: lineTotalCents(linePrice(l), l.quantity), rate: lineTaxRate(l, taxRate) })),
+    lines.map((l) => ({ grossCents: lineGrossCents(l), rate: lineTaxRate(l, taxRate) })),
     discounts.lines ? discounts.lines.map((d) => Math.round(d * 100)) : null,
     Math.round(discounts.total * 100),
     taxRate,
@@ -339,7 +389,7 @@ export function computeTotals(
 /** Catálogo del POS: productos (con stock) + servicios activos (sin stock). */
 export async function fetchCatalog(): Promise<CatalogItem[]> {
   const supabase = createClient();
-  const [productsRes, servicesRes] = await Promise.all([
+  const [productsRes, servicesRes, roundStep] = await Promise.all([
     supabase
       .from("products")
       .select("id, name, sku, barcode, unit, price, package_price, units_per_package, stock_level, tracks_stock, open_price, allows_fractions, image_url, has_commission, commission_type, commission_value, category_id, tax_rate, categories(name)")
@@ -357,6 +407,7 @@ export async function fetchCatalog(): Promise<CatalogItem[]> {
       .select("id, name, price, image_url, has_commission, commission_type, commission_value, duration_minutes")
       .eq("status", "active")
       .order("name"),
+    fetchWeightRoundStep(),
   ]);
   if (productsRes.error) throw productsRes.error;
   if (servicesRes.error) throw servicesRes.error;
@@ -415,6 +466,10 @@ export async function fetchCatalog(): Promise<CatalogItem[]> {
       stock_level: tracksStock(p) ? p.stock_level : null,
       open_price: p.open_price ?? false,
       allows_fractions: p.allows_fractions ?? false,
+      unit: p.unit ?? null,
+      // Solo lo que se pesa lleva paso: así `lineGross` no tiene que preguntar
+      // por el ajuste del negocio en cada cuenta.
+      round_step: p.allows_fractions ? roundStep : 0,
       category_name,
       category_id: p.category_id ?? null,
       image_url: p.image_url ?? null,
@@ -459,8 +514,39 @@ export async function fetchCustomers(): Promise<CustomerOption[]> {
   }));
 }
 
+/**
+ * `settings.weight_round_step`: a qué múltiplo se redondea HACIA ARRIBA el
+ * total de lo que se vende por peso (0 = sin redondeo).
+ *
+ * Nunca lanza: si la columna todavía no existe (migración `20261231100000` sin
+ * aplicar) o no hay red, devuelve 0 — que es exactamente lo que hace la base
+ * en ese caso. Un POS que no abre por un ajuste opcional sería peor.
+ */
+export async function fetchWeightRoundStep(): Promise<number> {
+  try {
+    const supabase = createClient();
+    // Sin tipar la columna: `database.types.ts` se regenera al aplicar la migración.
+    const { data, error } = await supabase
+      .from("settings")
+      .select("*")
+      .maybeSingle();
+    if (error) return 0;
+    return normalizeRoundStep((data as Record<string, unknown> | null)?.weight_round_step);
+  } catch {
+    return 0;
+  }
+}
+
+/** Estampa el paso de redondeo en un ítem (solo en lo que se pesa). */
+export function withRoundStep<T extends CatalogItem>(item: T, step: number): T {
+  const next = item.allows_fractions ? normalizeRoundStep(step) : 0;
+  return (item.round_step ?? 0) === next ? item : { ...item, round_step: next };
+}
+
 export interface PosConfig {
   taxRate: number;
+  /** Paso de redondeo de lo que se pesa (`settings.weight_round_step`). 0 = no. */
+  weightRoundStep: number;
   /** Si el negocio desglosa IVA. false = no responsable de IVA. */
   includeTax: boolean;
   /** Si el POS puede cobrar más unidades de las que hay en stock. */
@@ -476,10 +562,13 @@ export async function fetchPosConfig(): Promise<PosConfig> {
   const supabase = createClient();
   const { data, error } = await supabase
     .from("settings")
-    .select("tax_rate, include_tax, allow_oversell")
+    // `*` y no una lista: `weight_round_step` puede no existir todavía, y
+    // pedir por nombre una columna que falta tumba la consulta entera.
+    .select("*")
     .maybeSingle();
   if (error) throw error;
   return {
+    weightRoundStep: normalizeRoundStep((data as Record<string, unknown> | null)?.weight_round_step),
     taxRate: data?.tax_rate ?? 0.19,
     includeTax: data?.include_tax ?? true,
     allowOversell: data?.allow_oversell ?? true,

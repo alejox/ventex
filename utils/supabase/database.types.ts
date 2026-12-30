@@ -3517,6 +3517,7 @@ export type Database = {
           accepts_card: boolean
           accepts_transfer: boolean
           allow_oversell: boolean
+          weight_round_step: number
           booking_admin_staff_id: string | null
           booking_assign_admin: boolean
           business_profile: Json | null
@@ -3545,6 +3546,7 @@ export type Database = {
           accepts_card?: boolean
           accepts_transfer?: boolean
           allow_oversell?: boolean
+          weight_round_step?: number
           booking_admin_staff_id?: string | null
           booking_assign_admin?: boolean
           business_profile?: Json | null
@@ -3573,6 +3575,7 @@ export type Database = {
           accepts_card?: boolean
           accepts_transfer?: boolean
           allow_oversell?: boolean
+          weight_round_step?: number
           booking_admin_staff_id?: string | null
           booking_assign_admin?: boolean
           business_profile?: Json | null

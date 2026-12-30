@@ -7,7 +7,9 @@ import { CategoryQuickModal } from "@/components/CategoryQuickModal";
 import { BarcodeField } from "@/components/BarcodeField";
 import { useBarcodeLookup } from "@/lib/useBarcodeLookup";
 import { canAutofill, parseQuantityUnit } from "@/lib/autofill";
-import { PRODUCT_UNITS } from "@/lib/units";
+import { PRODUCT_UNITS, isMeasureUnit } from "@/lib/units";
+import { perUnitLabel, unitOptionLabel } from "@/lib/weighed-price";
+import { WeighedPriceHint } from "@/components/WeighedPriceHint";
 import type { OpenFactsProduct } from "@/services/openfacts.service";
 import { useBusinessTax } from "@/lib/useBusinessTax";
 import { usePricePair } from "@/lib/usePricePair";
@@ -363,7 +365,7 @@ export function ProductModal({ onClose, onCreated, initialBarcode }: ProductModa
               value={unit}
               onChange={(e) => setUnit(e.target.value)}
             >
-              {PRODUCT_UNITS.map((option) => <option key={option} value={option}>{option}</option>)}
+              {PRODUCT_UNITS.map((option) => <option key={option} value={option}>{unitOptionLabel(option)}</option>)}
             </Select>
 
             {/* Bodega */}
@@ -473,7 +475,7 @@ export function ProductModal({ onClose, onCreated, initialBarcode }: ProductModa
               </div>
               <div className="space-y-1.5">
                 <label htmlFor="quick-selling-price" className="flex items-center gap-1 text-sm font-semibold text-on-surface">
-                  Precio de venta por unidad <span className="text-primary">*</span>
+                  Precio de venta {perUnitLabel(unit)} <span className="text-primary">*</span>
                 </label>
                 <MoneyInput
                   id="quick-selling-price"
@@ -541,7 +543,7 @@ export function ProductModal({ onClose, onCreated, initialBarcode }: ProductModa
 
               <div className="pt-3 border-t border-outline-variant/10 space-y-3">
                 <div>
-                  <h3 className="text-sm font-bold text-on-surface">Precio de venta (unidad)</h3>
+                  <h3 className="text-sm font-bold text-on-surface">Precio de venta {perUnitLabel(unit)}</h3>
                   <p className="text-xs text-on-surface-variant mt-0.5">
                     {effectiveRate > 0
                       ? `El Total es el precio de vitrina: el ${taxLabel} se desglosa hacia atrás.`
@@ -605,16 +607,26 @@ export function ProductModal({ onClose, onCreated, initialBarcode }: ProductModa
             </div>
           )}
 
+          <WeighedPriceHint unit={unit} price={parseFloat(unitPrice.total || "0") || 0} />
+
           <div className="space-y-3">
               <div className="grid grid-cols-1 gap-4">
                 <div className="space-y-1.5">
                   <label htmlFor="quick-quantity" className="text-[13px] font-semibold text-on-surface block">
-                    {presentation === "package" ? "Cajas que estás cargando" : "Unidades en stock"}
+                    {presentation === "package"
+                      ? "Cajas que estás cargando"
+                      : isMeasureUnit(unit)
+                        ? `Cantidad en stock (${unit})`
+                        : "Unidades en stock"}
                   </label>
                   <input
                     id="quick-quantity"
                     type="number"
                     min="0"
+                    // Lo que se pesa entra con decimales (12,5 kg); sin `step`
+                    // el navegador rechaza todo lo que no sea entero.
+                    step={isMeasureUnit(unit) && presentation !== "package" ? "0.001" : "1"}
+                    inputMode={isMeasureUnit(unit) ? "decimal" : "numeric"}
                     value={quantity}
                     onChange={(e) => setQuantity(e.target.value)}
                     required

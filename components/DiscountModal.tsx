@@ -5,7 +5,7 @@ import { usePosStore } from "@/stores/pos.store";
 import {
   cartLineKey as keyOf,
   lineDiscountFor,
-  linePrice,
+  lineGross,
   parseDiscountPercent,
   MAX_DISCOUNT_PERCENT,
 } from "@/services/pos.service";
@@ -99,7 +99,7 @@ function DiscountForm({ onClose }: { onClose: () => void }) {
     return new Set(activeTab.cart.map(keyOf));
   });
 
-  const grossOf = (line: (typeof cart)[number]) => linePrice(line) * line.quantity;
+  const grossOf = (line: (typeof cart)[number]) => lineGross(line);
   const selectedLines = cart.filter((l) => selectedItems.has(keyOf(l)));
   const selectedGross = selectedLines.reduce((s, l) => s + grossOf(l), 0);
 

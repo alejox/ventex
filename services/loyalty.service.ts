@@ -1,5 +1,5 @@
 import { createClient } from "@/utils/supabase/client";
-import { cartLineKey, linePrice } from "@/services/pos.service";
+import { cartLineKey, lineGross, linePrice } from "@/services/pos.service";
 import type { CartLine } from "@/services/pos.service";
 
 // ---- Dominio ----
@@ -69,7 +69,7 @@ export function loyaltyDiscountsToRestore(
   return redemption.previous.flatMap((entry) => {
     const line = cart.find((candidate) => cartLineKey(candidate) === entry.key);
     if (!line) return [];
-    return [{ key: entry.key, discountAmount: Math.min(entry.discountAmount, linePrice(line) * line.quantity) }];
+    return [{ key: entry.key, discountAmount: Math.min(entry.discountAmount, lineGross(line)) }];
   });
 }
 
@@ -145,7 +145,7 @@ export function loyaltyLineDiscounts(
   const lines = cart
     .map((line) => {
       const current = line.discountAmount ?? 0;
-      const lineTotal = linePrice(line) * line.quantity;
+      const lineTotal = lineGross(line);
       return {
         key: cartLineKey(line),
         current,

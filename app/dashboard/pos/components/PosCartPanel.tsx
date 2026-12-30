@@ -1,12 +1,15 @@
 import { useState } from "react";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, Scale } from "lucide-react";
 import { IconThunder, IconTrash, IconReceipt } from "@/app/assets/icons/DashboardIcons";
 import { Select } from "@/components/ui/Select";
 import { TransferMethodSelector } from "@/components/TransferMethodSelector";
 import { CardMethodSelector } from "@/components/CardMethodSelector";
 import {
   cartLineKey,
+  lineGross,
+  lineGrossCents,
   linePrice,
+  lineRoundStep,
   lineUnits,
   type PaymentMethod,
   type CartLine,
@@ -16,7 +19,8 @@ import {
 } from "@/services/pos.service";
 
 import { useProfile } from "@/components/ProfileProvider";
-import { formatQty, parseQuantityDraft } from "@/lib/stock";
+import { displayQty, formatQty, parseQuantityDraft } from "@/lib/stock";
+import { weighedTotalCents } from "@/lib/weighed-price";
 import { creditAlertText } from "@/lib/credits";
 import { useFormatMoney } from "@/lib/useMoney";
 import { taxSummaryRows } from "@/lib/sale-tax";
@@ -127,6 +131,8 @@ interface PosCartPanelProps {
   increment: (key: string) => void;
   decrement: (key: string) => void;
   setQuantity: (key: string, v: number) => void;
+  /** Abre la ventana de pesar para una línea que se vende por peso. */
+  onWeigh?: (line: CartLine) => void;
   removeFromCart: (key: string) => void;
   /** Saca una oferta automática (T5) de una línea, solo para esta venta. */
   removeOffer: (key: string) => void;
@@ -188,6 +194,7 @@ export function PosCartPanel({
   increment,
   decrement,
   setQuantity,
+  onWeigh,
   removeFromCart,
   removeOffer,
   clearCart,
@@ -459,6 +466,14 @@ export function PosCartPanel({
                     line.item.kind === "product" &&
                     line.item.stock_level != null &&
                     line.quantity >= line.item.stock_level;
+                  // Por peso y suelto: la cantidad se pesa, no se cuenta de a uno.
+                  const weighed =
+                    line.item.kind === "product" && line.item.allows_fractions && line.unitKind !== "package";
+                  const unit = line.item.unit ?? "";
+                  const roundedUp =
+                    weighed &&
+                    lineRoundStep(line) > 0 &&
+                    lineGrossCents(line) !== weighedTotalCents(linePrice(line), line.quantity, 0);
                   return (
                   <li
                     key={key}
@@ -482,6 +497,13 @@ export function PosCartPanel({
                             <span className="text-emerald-500 font-medium">Servicio</span>
                           ) : line.unitKind === "package" ? (
                             <span className="text-primary font-medium">Caja ×{line.item.units_per_package}</span>
+                          ) : weighed && unit ? (
+                            // Por peso: la cuenta de la báscula, a la vista. El
+                            // total de la derecha es lo que se cobra.
+                            <span className="text-on-surface-variant">
+                              {displayQty(line.quantity)} {unit} × {fmtMoney(linePrice(line))}
+                              {roundedUp && <span className="text-on-surface-variant/70"> · redondeado</span>}
+                            </span>
                           ) : line.item.sku ? (
                             <span className="text-on-surface-variant/70">{line.item.sku}</span>
                           ) : null}
@@ -544,17 +566,31 @@ export function PosCartPanel({
                             />
                           </div>
                           <span className="text-sm font-bold text-on-surface tabular-nums">
-                            {fmtMoney(linePrice(line) * line.quantity)}
+                            {fmtMoney(lineGross(line))}
                           </span>
                         </div>
                       ) : (
                         <span className="text-sm font-bold text-on-surface tabular-nums shrink-0">
-                          {fmtMoney(linePrice(line) * line.quantity)}
+                          {fmtMoney(lineGross(line))}
                         </span>
                       )}
                     </div>
 
                     <div className="flex items-center justify-between gap-2 mt-1.5">
+                      {weighed && onWeigh ? (
+                        // Un "+1 kg" no le sirve a nadie en el mostrador: lo que
+                        // se pesa se vuelve a pesar, con el total a la vista.
+                        <button
+                          type="button"
+                          onClick={() => onWeigh(line)}
+                          aria-label={`Pesar ${line.item.name}: ${displayQty(line.quantity)} ${unit}`}
+                          className="h-10 inline-flex items-center gap-2 rounded-xl border border-outline-variant/20 bg-surface-container-lowest px-3 text-sm font-semibold text-on-surface tabular-nums transition-colors hover:bg-surface-container-high focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                        >
+                          <Scale className="w-4 h-4 text-on-surface-variant" aria-hidden="true" />
+                          {displayQty(line.quantity)} {unit}
+                          <span className="text-xs font-bold text-primary">Pesar</span>
+                        </button>
+                      ) : (
                       <div className="flex items-center rounded-xl border border-outline-variant/20 bg-surface-container-lowest">
                         <button
                           type="button"
@@ -586,6 +622,7 @@ export function PosCartPanel({
                           <svg fill="none" stroke="currentColor" strokeWidth="2.25" viewBox="0 0 24 24" className="w-4 h-4" aria-hidden="true"><path strokeLinecap="round" d="M12 5v14M5 12h14" /></svg>
                         </button>
                       </div>
+                      )}
 
                       <button
                         type="button"

@@ -8,6 +8,8 @@ import type { Settings } from "@/services/settings.service";
 import { Select } from "@/components/ui/Select";
 import { formatAppointmentTime, type TimeFormat } from "@/lib/time";
 import { Switch } from "@/components/ui/Switch";
+import { useFormatMoney } from "@/lib/useMoney";
+import { WEIGHT_ROUND_STEPS, weighedPrice } from "@/lib/weighed-price";
 
 const CURRENCIES = [
   { code: "MXN", label: "Peso mexicano (MXN)" },
@@ -96,7 +98,9 @@ function SettingsForm({ settings }: { settings: Settings }) {
   const submitting = useSettingsStore((s) => s.submitting);
   const error = useSettingsStore((s) => s.error);
 
+  const fmtMoney = useFormatMoney();
   const [allowOversell, setAllowOversell] = useState(settings.allow_oversell);
+  const [roundStep, setRoundStep] = useState(settings.weight_round_step);
   const [currency, setCurrency] = useState(settings.currency);
   const [timeFormat, setTimeFormat] = useState<TimeFormat>(settings.time_format);
   const [saved, setSaved] = useState(false);
@@ -109,6 +113,8 @@ function SettingsForm({ settings }: { settings: Settings }) {
     // acá pisaría esos cambios con valores viejos.
     const ok = await saveSettings({
       allow_oversell: allowOversell,
+      // Solo si cambió: ver `SettingsInput.weight_round_step`.
+      ...(roundStep !== settings.weight_round_step ? { weight_round_step: roundStep } : {}),
       currency,
       time_format: timeFormat,
     });
@@ -215,6 +221,37 @@ function SettingsForm({ settings }: { settings: Settings }) {
         En cualquiera de los dos casos, los movimientos manuales de inventario nunca pueden dejar el
         stock en negativo: para corregir un conteo usa «Ajustar a».
       </p>
+
+      <div className="space-y-2">
+        <Select
+          label="Redondeo de lo que se vende por peso"
+          value={String(roundStep)}
+          onChange={(e) => {
+            setRoundStep(Number(e.target.value));
+            setSaved(false);
+          }}
+        >
+          {/* Un valor guardado que no está en la lista se muestra igual. */}
+          {[...new Set([...WEIGHT_ROUND_STEPS, roundStep])].sort((a, b) => a - b).map((step) => (
+            <option key={step} value={step}>
+              {step === 0 ? "No redondear (total exacto)" : `Hacia arriba, al múltiplo de ${fmtMoney(step)}`}
+            </option>
+          ))}
+        </Select>
+        <p className="text-sm text-on-surface-variant px-1 leading-relaxed">
+          Para verduras, granos y todo lo que se cobra por kilo, libra, litro o metro. El total de cada producto
+          pesado sube al múltiplo siguiente:{" "}
+          {roundStep > 0 ? (
+            <>
+              0,155 kg a {fmtMoney(5600)} el kilo son {fmtMoney(868)} y se cobra{" "}
+              <strong className="text-on-surface">{fmtMoney(weighedPrice(5600, 0.155, roundStep).total)}</strong>.
+            </>
+          ) : (
+            <>0,155 kg a {fmtMoney(5600)} el kilo se cobra {fmtMoney(868)}, sin redondear.</>
+          )}{" "}
+          Lo que se vende por unidad no cambia.
+        </p>
+      </div>
 
       <Select
         label="Moneda"

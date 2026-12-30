@@ -101,6 +101,15 @@ interface PosCatalogProps {
   topSlot?: React.ReactNode;
 }
 
+/**
+ * "/kg" pegado al precio de lo que se vende por peso: $5.600 a secas se lee
+ * como el precio del producto, no del kilo.
+ */
+function PerUnit({ item }: { item: CatalogItem }) {
+  if (item.kind !== "product" || !item.allows_fractions || !item.unit) return null;
+  return <span className="text-[0.75em] font-semibold text-on-surface-variant"> /{item.unit}</span>;
+}
+
 export function PosCatalog({
   search,
   setSearch,
@@ -534,7 +543,7 @@ export function PosCatalog({
                           {item.name}
                         </p>
                         <p className="text-[15px] font-bold text-on-surface tabular-nums">
-                          {fmtMoney(item.price)}
+                          {fmtMoney(item.price)}<PerUnit item={item} />
                         </p>
                         <p className="text-[11px] font-semibold text-on-surface-variant uppercase tracking-wider">
                           {stock == null ? (
@@ -655,7 +664,7 @@ export function PosCatalog({
                             peor que el precio completo, pero mucho mejor que
                             pisar el producto de al lado. */}
                         <span className="text-sm sm:text-base text-on-surface font-bold tabular-nums min-w-0 truncate">
-                          {fmtMoney(item.price)}
+                          {fmtMoney(item.price)}<PerUnit item={item} />
                         </span>
                         {stock == null ? (
                           <span className="text-[11px] font-bold text-on-surface-variant shrink-0">
@@ -722,7 +731,7 @@ export function PosCatalog({
                         <h3 className="text-xs font-medium text-on-surface truncate">{item.name}</h3>
                       </div>
                       <div className="text-right shrink-0">
-                        <p className="text-xs font-bold text-on-surface">{fmtMoney(item.price)}</p>
+                        <p className="text-xs font-bold text-on-surface">{fmtMoney(item.price)}<PerUnit item={item} /></p>
                         {stock != null && (
                           <span
                             className={`text-[11px] font-bold ${

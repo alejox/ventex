@@ -4,7 +4,7 @@ import { useEffect, useCallback, useRef } from "react";
 import { Select } from "@/components/ui/Select";
 import { COLOMBIA_TRANSFER_METHODS } from "@/config/transferMethods";
 import { COLOMBIA_CARD_METHODS } from "@/config/cardMethods";
-import type { PaymentMethod, PaymentSplit, SaleTotals, CartLine } from "@/services/pos.service";
+import { cartUnitCount, type PaymentMethod, type PaymentSplit, type SaleTotals, type CartLine } from "@/services/pos.service";
 import { useCurrency, useFormatMoney } from "@/lib/useMoney";
 import { COP_ADD_AMOUNTS, effectiveTendered, suggestedCashAmounts } from "@/lib/pos-cash";
 import { Modal } from "@/components/ui/Modal";
@@ -117,7 +117,7 @@ export function CheckoutModal({
   // Billetes y "+$X" son denominaciones COP: con otra moneda serían montos
   // arbitrarios, así que solo queda "Valor exacto".
   const isCop = useCurrency() === "COP";
-  const cartUnits = cart.reduce((sum, l) => sum + l.quantity, 0);
+  const cartUnits = cartUnitCount(cart);
 
   const hasSplits = splits.length > 0;
   const hasCash = !hasSplits && paymentMethod === "efectivo";

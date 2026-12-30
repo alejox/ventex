@@ -43,6 +43,7 @@ import { editorLineIssues, editorToLines, parseQty, unitLabel } from "@/lib/reci
 import { productionUnitCost, recipeCost } from "@/lib/recipes";
 import type { RecipeCostInfo } from "./components/ProductPricingSection";
 import { MEASURE_UNITS, PRODUCT_UNITS, compatibleUnits, isMeasureUnit } from "@/lib/units";
+import { unitOptionLabel } from "@/lib/weighed-price";
 import type { Recipe } from "@/services/recipes.service";
 
 /** Receta en blanco: apagada, de venta. */
@@ -1271,7 +1272,7 @@ function ProductForm() {
                   setFieldErrors((p) => ({ ...p, content: undefined }));
                 }}
               >
-                {PRODUCT_UNITS.map((unit) => <option key={unit} value={unit}>{unit}</option>)}
+                {PRODUCT_UNITS.map((unit) => <option key={unit} value={unit}>{unitOptionLabel(unit)}</option>)}
               </Select>
 
               {/* Presentación: "cada bolsa trae 900 ml". Solo con el módulo de
@@ -1422,6 +1423,7 @@ function ProductForm() {
                     sellingPriceRef={priceRef}
                     ingredientMode={ingredientMode}
                     recipeCost={recipeCostInfo}
+                    unit={form.unit}
                   />
 
                 )}
