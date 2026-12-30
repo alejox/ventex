@@ -7,6 +7,7 @@ import type { Settings } from "@/services/settings.service";
 import { buildSampleReceipt, normalizeReceiptSettings, RECEIPT_TEXT_MAX_LENGTH, type ReceiptSettings, type PaperWidth } from "@/lib/receipt-settings";
 import { PosReceipt, ReceiptContent } from "@/components/PosReceipt";
 import { CashDrawerCard } from "../CashDrawerCard";
+import { VentexCajonCard } from "../VentexCajonCard";
 
 const fields = [
   ["showLogo", "Logo"], ["showBusiness", "Nombre del negocio"],
@@ -104,6 +105,7 @@ function PrintingEditor({ settings }: { settings: Settings }) {
 
         <section>
           <h2 className="text-lg font-bold mb-2">Equipos de esta terminal</h2>
+          <VentexCajonCard />
           <CashDrawerCard />
         </section>
       </div>
