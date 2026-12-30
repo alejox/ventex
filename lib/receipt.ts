@@ -143,6 +143,12 @@ export interface CartReceiptInput {
   queued: boolean;
   /** Precio de la línea (`linePrice` del POS): se inyecta para no duplicar la regla. */
   priceOf: (line: CartLine) => number;
+  /**
+   * Valor de la línea antes de descuentos (`lineGross` del POS). Con redondeo
+   * de lo que se pesa NO es precio × cantidad: 0,155 kg a $5.600 se cobra $900.
+   * Sin inyectar, cae a precio × cantidad.
+   */
+  grossOf?: (line: CartLine) => number;
   /** Desglose del descuento por origen (ver `discountBreakdown`). */
   discountBreakdown?: { label: string; amount: number }[];
 }
@@ -151,7 +157,7 @@ export interface CartReceiptInput {
 export function buildReceiptFromCart(input: CartReceiptInput): ReceiptData {
   const items: ReceiptItem[] = input.cart.map((l) => {
     const unitPrice = input.priceOf(l);
-    const gross = round2(unitPrice * l.quantity);
+    const gross = round2(input.grossOf ? input.grossOf(l) : unitPrice * l.quantity);
     // Nunca más que la línea: un descuento mal cargado no imprime un total negativo.
     const discount = Math.min(round2(l.discountAmount ?? 0), gross);
     return {

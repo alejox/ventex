@@ -1,4 +1,5 @@
 import { createClient } from "@/utils/supabase/client";
+import { normalizeRoundStep } from "@/lib/weighed-price";
 import { getSelectedWorkspaceId } from "@/services/workspace.service";
 import type { Json } from "@/utils/supabase/database.types";
 import { toWebp, verificarPeso } from "@/lib/image";
@@ -42,6 +43,12 @@ export interface Settings {
   icui_rate: number;
   /** Si el POS puede cobrar más unidades de las que hay en stock. */
   allow_oversell: boolean;
+  /**
+   * Múltiplo al que se redondea HACIA ARRIBA el total de lo que se vende por
+   * peso o medida (50 → $868 se cobra $900). 0 = sin redondeo. Lo aplica
+   * `create_sale`; el POS lo espeja con `lineGross`.
+   */
+  weight_round_step: number;
   require_active_shift: boolean;
   /**
    * Si el dueño y los administradores trabajan con caja (turno, retiros, arqueo).
@@ -79,6 +86,11 @@ export interface SettingsInput {
   /** Tasa de ICUI (0..1). Solo Datos de tu negocio. */
   icui_rate?: number;
   allow_oversell: boolean;
+  /**
+   * Solo viaja si cambió: antes de la migración `20261231100000` la columna no
+   * existe, y mandarla siempre rompería guardar cualquier otro ajuste.
+   */
+  weight_round_step?: number;
   require_active_shift?: boolean;
   accepts_card?: boolean;
   accepts_transfer?: boolean;
@@ -95,6 +107,7 @@ const DEFAULTS: Settings = {
   include_tax: true,
   icui_rate: 0.2,
   allow_oversell: true,
+  weight_round_step: 0,
   require_active_shift: false,
   owner_uses_shifts: false,
   booking_admin_staff_id: null,
@@ -161,6 +174,8 @@ export function mapSettings(raw: Record<string, unknown>): Settings {
     include_tax: (raw.include_tax as boolean) ?? true,
     icui_rate: (raw.icui_rate as number) ?? DEFAULTS.icui_rate,
     allow_oversell: (raw.allow_oversell as boolean) ?? true,
+    // Sin la columna (migración sin aplicar) `select *` no la trae: 0.
+    weight_round_step: normalizeRoundStep(raw.weight_round_step),
     require_active_shift: (raw.require_active_shift as boolean) ?? false,
     // `?? false`: antes de la migración la columna no existe y `select *` no la trae.
     owner_uses_shifts: (raw.owner_uses_shifts as boolean | null) ?? false,
@@ -251,6 +266,7 @@ export async function saveSettings(input: SettingsInput, supabase = createClient
     ...(input.include_tax !== undefined ? { include_tax: input.include_tax } : {}),
     ...(input.icui_rate !== undefined ? { icui_rate: input.icui_rate } : {}),
     allow_oversell: input.allow_oversell,
+    ...(input.weight_round_step !== undefined ? { weight_round_step: input.weight_round_step } : {}),
     ...(input.require_active_shift !== undefined ? { require_active_shift: input.require_active_shift } : {}),
     ...(input.accepts_card !== undefined ? { accepts_card: input.accepts_card } : {}),
     ...(input.accepts_transfer !== undefined ? { accepts_transfer: input.accepts_transfer } : {}),

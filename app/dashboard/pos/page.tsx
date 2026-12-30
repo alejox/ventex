@@ -25,8 +25,11 @@ import {
   usesShifts as computeUsesShifts,
 } from "@/lib/owner-shift-prompt";
 import { OwnerShiftPrompt } from "./components/OwnerShiftPrompt";
+import { WeighModal } from "./components/WeighModal";
 import {
+  cartUnitCount,
   computeTotals,
+  lineGross,
   lineKey,
   linePrice,
   type PaymentMethod,
@@ -295,6 +298,7 @@ function POSContent() {
   const removeTab = usePosStore((s) => s.removeTab);
   const renameTab = usePosStore((s) => s.renameTab);
   const addToCart = usePosStore((s) => s.addToCart);
+  const addWeighed = usePosStore((s) => s.addWeighed);
   const increment = usePosStore((s) => s.increment);
   const decrement = usePosStore((s) => s.decrement);
   const setQuantity = usePosStore((s) => s.setQuantity);
@@ -572,6 +576,12 @@ function POSContent() {
     return byId;
   }, [cart]);
 
+  /**
+   * Lo que se vende por peso no se agrega: se pesa. `add` viene de tocar el
+   * producto (otra bolsa); `replace`, del botón "Pesar" de su línea.
+   */
+  const [weighing, setWeighing] = useState<{ item: CatalogItem; mode: "add" | "replace" } | null>(null);
+
   const handleScannedCode = useCallback(
     (code: string, source: "camera" | "input" = "camera") => {
       if (salesBlocked) return true;
@@ -584,6 +594,11 @@ function POSContent() {
           notifyError("C\u00f3digo no encontrado", `Ning\u00fan \u00edtem tiene el c\u00f3digo ${code}.`);
         }
         return source === "input" && scannerCode;
+      }
+      // Por peso: se abre la ventana de pesar en vez de sumar "1 kg".
+      if (match.kind === "product" && match.allows_fractions) {
+        setWeighing({ item: match, mode: "add" });
+        return true;
       }
       // `stock_level` en null = el ítem no lleva inventario (servicio): no hay
       // unidades que puedan faltar. Ver `CatalogItem`.
@@ -610,7 +625,7 @@ function POSContent() {
     [],
   );
 
-  const cartUnits = useMemo(() => cart.reduce((sum, l) => sum + l.quantity, 0), [cart]);
+  const cartUnits = useMemo(() => cartUnitCount(cart), [cart]);
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.id === customerId) ?? null,
@@ -897,6 +912,7 @@ function POSContent() {
         saleNumber: null,
         queued: outcome === "queued",
         priceOf: linePrice,
+        grossOf: lineGross,
         discountBreakdown: soldDiscounts,
       }),
     );
@@ -1243,7 +1259,8 @@ function POSContent() {
     isScannerOpen ||
     planLimitHit ||
     renamingTabId !== null ||
-    closingTabId !== null;
+    closingTabId !== null ||
+    weighing !== null;
 
   useEffect(() => {
     latest.current = {
@@ -1272,6 +1289,12 @@ function POSContent() {
   /** Agregar con clic deja el foco en la tarjeta; se devuelve al buscador. */
   const addToCartFromClick = useCallback(
     (item: CatalogItem) => {
+      // Por peso: primero se pesa. El foco vuelve al buscador cuando la
+      // ventana se cierra (efecto de `anyModalOpen`).
+      if (item.kind === "product" && item.allows_fractions) {
+        setWeighing({ item, mode: "add" });
+        return;
+      }
       addToCart(item);
       focusSearch();
     },
@@ -1526,6 +1549,7 @@ function POSContent() {
             increment={increment}
             decrement={decrement}
             setQuantity={setQuantity}
+            onWeigh={(line) => setWeighing({ item: line.item, mode: "replace" })}
             removeFromCart={removeFromCart}
             removeOffer={removeOffer}
             clearCart={handleClearCart}
@@ -1577,6 +1601,35 @@ function POSContent() {
           onClose={() => setRenamingTabId(null)}
         />
       )}
+
+      {weighing && (() => {
+        const line = cart.find(
+          (l) => l.item.id === weighing.item.id && (l.unitKind ?? "unit") === "unit",
+        );
+        // El ítem del carrito manda si existe: es el que lleva el precio
+        // abierto ya asignado.
+        const item = line?.item ?? weighing.item;
+        const priceKnown = !item.open_price || line?.customPrice != null;
+        return (
+          <WeighModal
+            key={`${item.id}-${weighing.mode}`}
+            item={item}
+            price={line ? linePrice(line) : item.price}
+            priceKnown={priceKnown}
+            currentQuantity={line?.quantity ?? 0}
+            mode={line ? weighing.mode : "add"}
+            maxQuantity={!allowOversell && item.stock_level != null ? item.stock_level : undefined}
+            onClose={() => setWeighing(null)}
+            onConfirm={(quantity) => {
+              addWeighed(item, quantity, line ? weighing.mode : "add");
+              setWeighing(null);
+              if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+              setFlashKey(lineKey(item.id));
+              flashTimerRef.current = setTimeout(() => setFlashKey(null), SCAN_FLASH_MS);
+            }}
+          />
+        );
+      })()}
 
       {closingTab && (() => {
         const units = closingTab.cart.reduce((s, l) => s + l.quantity, 0);

@@ -1,5 +1,5 @@
 import { createClient } from "@/utils/supabase/client";
-import { cartLineKey, linePrice } from "@/services/pos.service";
+import { cartLineKey, lineGross, linePrice } from "@/services/pos.service";
 import type { CartLine } from "@/services/pos.service";
 import type { Database } from "@/utils/supabase/database.types";
 
@@ -109,15 +109,18 @@ function offerDiscountForLine(offer: ProductOffer, line: CartLine): number {
   const price = linePrice(line);
   const qty = line.quantity;
   if (price <= 0 || qty <= 0) return 0;
+  // El valor de la línea es el que cobra la base (`line_total`), que en lo que
+  // se pesa puede venir redondeado: el espejo SQL descuenta sobre ESE número.
+  const gross = lineGross(line);
 
   switch (offer.kind) {
     case "percent": {
       if (offer.value == null || offer.value <= 0) return 0;
-      return round2(price * qty * (offer.value / 100));
+      return round2(gross * (offer.value / 100));
     }
     case "amount": {
       if (offer.value == null || offer.value <= 0) return 0;
-      return round2(Math.min(offer.value * qty, price * qty));
+      return round2(Math.min(offer.value * qty, gross));
     }
     case "buy_n_pay_m": {
       const buyQty = offer.buyQty ?? 0;
@@ -126,7 +129,7 @@ function offerDiscountForLine(offer: ProductOffer, line: CartLine): number {
       if (!Number.isInteger(qty)) return 0;
       const freeUnits = Math.floor(qty / buyQty) * (buyQty - payQty);
       if (freeUnits <= 0) return 0;
-      return round2(Math.min(freeUnits * price, price * qty));
+      return round2(Math.min(freeUnits * price, gross));
     }
     default:
       return 0;

@@ -3,6 +3,8 @@ import type { Ref } from "react";
 import { useFormatMoney } from "@/lib/useMoney";
 import { calculateMargin } from "@/services/inventory.service";
 import { productTaxLabel } from "@/lib/product-tax";
+import { perUnitLabel } from "@/lib/weighed-price";
+import { WeighedPriceHint } from "@/components/WeighedPriceHint";
 
 interface PricePair {
   base: string;
@@ -47,6 +49,12 @@ interface ProductPricingSectionProps {
    * `incomplete` = algún insumo sin costo, así que el real es mayor.
    */
   recipeCost?: RecipeCostInfo | null;
+  /**
+   * Unidad de medida del producto. Si mide (kg, lb, L…), los precios son POR
+   * esa unidad y se dicen así ("Precio de venta por kilo"), con el ejemplo de
+   * cómo se cobra al pesar.
+   */
+  unit?: string;
 }
 
 /**
@@ -74,8 +82,14 @@ export function ProductPricingSection({
   sellingPriceRef,
   ingredientMode = false,
   recipeCost = null,
+  unit = "Unidad",
 }: ProductPricingSectionProps) {
   const fmtMoney = useFormatMoney();
+  /** "por kilo" si se pesa; "por unidad" si no. */
+  const perUnit = perUnitLabel(unit);
+  const weighedHint = !ingredientMode && (
+    <WeighedPriceHint unit={unit} price={parseFloat(selling.total || "0") || 0} />
+  );
   const isPackage = presentation === "package";
   const unitsCount = Math.max(parseInt(unitsPerPackage || "1") || 1, 1);
   const purchaseTotal = parseFloat(purchase.total || "0");
@@ -108,7 +122,7 @@ export function ProductPricingSection({
         <p className="text-sm text-on-surface-variant">{recipeCost.pending}</p>
       ) : (
         <>
-          <p className="text-xs text-on-surface-variant">Costo por unidad</p>
+          <p className="text-xs text-on-surface-variant">Costo {perUnit}</p>
           <p className="text-2xl font-bold text-on-surface tabular-nums">
             {fmtMoney(recipeCost.total)}
             {recipeCost.incomplete && <span className="text-on-surface-variant text-base font-semibold"> +</span>}
@@ -126,7 +140,7 @@ export function ProductPricingSection({
   const marginHint = effectiveMargin && (
     <p className={`text-xs font-medium ${effectiveMargin.pct < 0 ? "text-error" : "text-on-surface-variant"}`}>
       Margen: <strong className="font-mono">{effectiveMargin.pct.toFixed(1)}%</strong> · te quedan{" "}
-      <span className="font-mono">{fmtMoney(effectiveMargin.profit)}</span> por unidad (costo{" "}
+      <span className="font-mono">{fmtMoney(effectiveMargin.profit)}</span> {perUnit} (costo{" "}
       <span className="font-mono">{fmtMoney(effectiveMargin.costPerUnit)}</span>)
       {effectiveMargin.pct < 0 ? " — estás vendiendo a pérdida." : ""}
     </p>
@@ -135,7 +149,7 @@ export function ProductPricingSection({
   const derivedCostHint = purchaseTotal > 0 && (
     <p className="text-xs font-medium text-on-surface-variant/90 pt-0.5">
       💡 Costo unitario derivado:{" "}
-      <strong className="font-mono text-on-surface">{fmtMoney(derivedUnitCost)}</strong> por unidad
+      <strong className="font-mono text-on-surface">{fmtMoney(derivedUnitCost)}</strong> {perUnit}
       {isPackage && unitsCount > 1 && (
         <span className="text-on-surface-variant/70 font-normal">
           {" "}({fmtMoney(purchaseTotal)} ÷ {unitsCount} u.)
@@ -159,10 +173,10 @@ export function ProductPricingSection({
             <div className="space-y-1.5">
               <label htmlFor="product-purchase-price" className="text-sm font-bold text-on-surface block">
                 {ingredientMode
-                  ? `Costo por ${isPackage ? "caja" : "unidad"}`
+                  ? `Costo ${isPackage ? "por caja" : perUnit}`
                   : isPackage
                     ? `Precio de compra por caja${unitsCount > 1 ? ` (${unitsCount} u.)` : ""}`
-                    : "Precio de compra por unidad"}
+                    : `Precio de compra ${perUnit}`}
               </label>
               <MoneyInput
                 id="product-purchase-price"
@@ -176,7 +190,7 @@ export function ProductPricingSection({
           {!ingredientMode && (
             <div className="space-y-1.5">
               <label htmlFor="product-selling-price" className="text-sm font-bold text-on-surface block">
-                Precio de venta por unidad
+                Precio de venta {perUnit}
               </label>
               <MoneyInput
                 id="product-selling-price"
@@ -196,6 +210,7 @@ export function ProductPricingSection({
             </div>
           )}
         </div>
+        {weighedHint && <div className="mt-5">{weighedHint}</div>}
       </div>
     );
   }
@@ -271,7 +286,7 @@ export function ProductPricingSection({
       {!ingredientMode && (
         <div className="border-t border-outline-variant/10 pt-6 space-y-6">
           <div>
-            <h3 className="text-base font-bold text-on-surface">Precio de Venta (Unidad)</h3>
+            <h3 className="text-base font-bold text-on-surface">Precio de venta {perUnit}</h3>
             <p className="text-xs text-on-surface-variant mt-1">
               {taxRate > 0
                 ? `Escribe el precio de vitrina en el Total y el ${taxLabel} se desglosa hacia atrás.`
@@ -317,11 +332,12 @@ export function ProductPricingSection({
           {effectiveMargin && (
             <p className={`text-xs font-medium ${effectiveMargin.pct < 0 ? "text-error" : "text-on-surface-variant"}`}>
               Margen: <strong className="font-mono">{effectiveMargin.pct.toFixed(1)}%</strong> · te quedan{" "}
-              <span className="font-mono">{fmtMoney(effectiveMargin.profit)}</span> por unidad (costo{" "}
+              <span className="font-mono">{fmtMoney(effectiveMargin.profit)}</span> {perUnit} (costo{" "}
               <span className="font-mono">{fmtMoney(effectiveMargin.costPerUnit)}</span>)
               {effectiveMargin.pct < 0 ? " — estás vendiendo a pérdida." : ""}
             </p>
           )}
+          {weighedHint}
         </div>
       )}
     </>
