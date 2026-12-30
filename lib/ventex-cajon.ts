@@ -14,8 +14,18 @@ import type { PaymentMethod, PaymentSplit } from "@/services/pos.service";
 
 export const VENTEX_CAJON_URL = "http://localhost:17653";
 
-/** Al vender: si no contesta en 3 s, la venta no espera más y se avisa. */
+/**
+ * Al vender, primer intento: 3 s. La venta NO espera esto (la llamada va sin
+ * `await`); es solo cuánto se aguanta antes de reintentar.
+ */
 export const SALE_TIMEOUT_MS = 3_000;
+/**
+ * Segundo intento, con el MISMO `requestId`, si el primero no llegó o no
+ * respondió a tiempo. Con el mismo id es seguro: si el primero sí abrió,
+ * Ventex Cajón contesta `duplicate` y no manda otro pulso. Más largo porque
+ * "Probar cajón" (60 s) funcionaba en equipos donde 3 s no alcanzaban.
+ */
+export const SALE_RETRY_TIMEOUT_MS = 10_000;
 /**
  * Al probar: Chrome pide permiso de red local la primera vez y la llamada queda
  * colgada hasta que la persona contesta. 3 s no alcanzan para leer el cartel.
@@ -64,6 +74,11 @@ export function parseAgentResponse(httpOk: boolean, body: unknown): DrawerAgentR
 /** Códigos propios de la web (la falla no la contestó el programa). */
 export const AGENT_UNREACHABLE = "unreachable";
 export const AGENT_TIMEOUT = "timeout";
+
+/** Fallas que valen un segundo intento: el programa no llegó a contestar. */
+export function isTransientDrawerError(error: string): boolean {
+  return error === AGENT_TIMEOUT || error === AGENT_UNREACHABLE;
+}
 
 /** Una línea para el aviso del POS: el cajero está cobrando, no configurando. */
 export function saleFailureHint(error: string): string {

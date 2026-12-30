@@ -8,7 +8,9 @@
 import {
   AGENT_TIMEOUT,
   AGENT_UNREACHABLE,
+  isTransientDrawerError,
   parseAgentResponse,
+  SALE_RETRY_TIMEOUT_MS,
   SALE_TIMEOUT_MS,
   TEST_TIMEOUT_MS,
   VENTEX_CAJON_URL,
@@ -51,6 +53,22 @@ export async function openCashDrawer(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * La apertura al VENDER: un intento corto y, si el programa no llegó a
+ * contestar, un segundo intento más paciente con el mismo `requestId` (la
+ * idempotencia de Ventex Cajón evita el doble pulso). Un error que sí contestó
+ * el programa (`printer_not_found`…) no se reintenta: repetirlo da lo mismo.
+ */
+export async function openCashDrawerForSale(
+  requestId: string,
+  options: { timeoutMs?: number; retryTimeoutMs?: number; fetchImpl?: typeof fetch } = {},
+): Promise<DrawerAgentResult> {
+  const { timeoutMs = SALE_TIMEOUT_MS, retryTimeoutMs = SALE_RETRY_TIMEOUT_MS, fetchImpl } = options;
+  const first = await openCashDrawer(requestId, { timeoutMs, fetchImpl });
+  if (first.ok || !isTransientDrawerError(first.error)) return first;
+  return openCashDrawer(requestId, { timeoutMs: retryTimeoutMs, fetchImpl });
 }
 
 /**

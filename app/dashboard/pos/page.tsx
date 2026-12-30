@@ -435,6 +435,10 @@ function POSContent() {
   }, []);
 
   useEffect(() => { init(); }, [init]);
+  /** Ventex Cajón todavía no contestó, o no abrió, en la última venta. */
+  const cajonPending = useVentexCajonStore(
+    (s) => s.autoOpen && (s.saleDrawer.status === "opening" || s.saleDrawer.status === "failed"),
+  );
   // Reenvía solo las ventas que quedaron cobradas sin conexión.
   useOfflineSync();
   useEffect(() => {
@@ -443,16 +447,20 @@ function POSContent() {
     // es peor que no ofrecerlo.
     // Tampoco con cambio por entregar: el número tiene que seguir en pantalla
     // hasta que el cajero lo cuente y cierre él.
+    // Ni mientras Ventex Cajón no haya contestado, ni si no abrió: el aviso y
+    // el botón de reintentar viven en este modal (un toast quedaría debajo), y
+    // el cajero tiene que alcanzar a verlos. Lo cierra él.
     if (
       isSuccessModalOpen &&
       !promoSend &&
       !postSalePending &&
+      !cajonPending &&
       !(lastSaleSummary && lastSaleSummary.change > 0)
     ) {
       const timer = setTimeout(() => setIsSuccessModalOpen(false), 5000);
       return () => clearTimeout(timer);
     }
-  }, [isSuccessModalOpen, promoSend, postSalePending, lastSaleSummary]);
+  }, [isSuccessModalOpen, promoSend, postSalePending, lastSaleSummary, cajonPending]);
 
   useEffect(() => { fetchPromos(); }, [fetchPromos]);
   useEffect(() => { fetchLoyaltyConfig(); }, [fetchLoyaltyConfig]);

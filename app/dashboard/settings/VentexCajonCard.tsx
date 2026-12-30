@@ -74,7 +74,7 @@ export function VentexCajonCard() {
                 Listo: Ventex Cajón respondió en {(lastTest.ms / 1000).toLocaleString("es-CO", { maximumFractionDigits: 1 })} s
                 y mandó a abrir el cajón.
                 {lastTest.ms > SALE_TIMEOUT_MS &&
-                  " Ojo: al vender se esperan solo 3 s, así que en las ventas puede salir el aviso de que no respondió a tiempo."}
+                  " Tardó más de lo normal: al vender, el cajón puede demorarse unos segundos en abrir."}
               </p>
             ) : (
               <>
