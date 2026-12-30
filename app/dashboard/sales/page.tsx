@@ -12,6 +12,7 @@ import {
   resolvePeriod,
   salesExportColumns,
   salesTaxColumnVisible,
+  saleCreditOwed,
   fetchItemFilterOptions,
   hasItemFilter,
   itemFilterFromOption,
@@ -28,6 +29,7 @@ import { DataTable, type DataColumn } from "@/components/DataTable";
 import { CollectionEmpty, CollectionError, CollectionFilteredEmpty, CollectionLoading } from "@/components/CollectionState";
 import type { MoneyFormatter } from "@/lib/money";
 import { subMoney } from "@/lib/money-sum";
+import { creditBySale } from "@/lib/sale-payments";
 import { useFormatMoney } from "@/lib/useMoney";
 import { notifySuccess, notifyWarning } from "@/lib/notifications";
 import { PosReceipt } from "@/components/PosReceipt";
@@ -171,9 +173,35 @@ const saleColumns = (formatMoney: MoneyFormatter): DataColumn<SaleListItem>[] =>
     header: "Pago",
     sortKey: "pago",
     className: "text-on-surface-variant",
-    cell: (s) => paymentLabelOf(s.payment_method, s.transfer_method, s.card_method),
+    // Se ordena por la etiqueta, no por la celda: con el aviso de fiado ya no
+    // es un texto.
+    sortValue: (s) => paymentLabelOf(s.payment_method, s.transfer_method, s.card_method),
+    cell: (s) => <PaymentCell sale={s} formatMoney={formatMoney} />,
   },
 ];
+
+/** El distintivo ámbar de lo fiado: vendido, pero esa plata no entró. */
+const CREDIT_BADGE =
+  "inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-bold border bg-warning/10 text-warning border-warning/20 whitespace-nowrap";
+
+/**
+ * Medio de pago de la fila. Lo fiado se RESALTA: en una lista de ventas se lee
+ * todo como cobrado, y la fiada es justo la que hay que distinguir de un
+ * vistazo. Fiada entera → el medio va en ámbar; pago dividido con una parte
+ * fiada → se dice cuánto. Una venta anulada no se resalta: ya no debe nada.
+ */
+function PaymentCell({ sale, formatMoney }: { sale: SaleListItem; formatMoney: MoneyFormatter }) {
+  const label = paymentLabelOf(sale.payment_method, sale.transfer_method, sale.card_method);
+  const owed = saleCreditOwed(sale);
+  if (owed <= 0) return <>{label}</>;
+  if (sale.payment_method === "credito") return <span className={CREDIT_BADGE}>{label}</span>;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      {label}
+      <span className={CREDIT_BADGE}>Fiado {formatMoney(owed)}</span>
+    </span>
+  );
+}
 
 /** Las consecuencias de anular, en frases. Vacío = solo el stock. */
 function voidImpactLines(impact: SaleVoidImpact | null, formatMoney: MoneyFormatter): string[] {
@@ -217,6 +245,19 @@ export default function SalesPage() {
   const voidSale = useSalesStore((s) => s.voidSale);
   const voidImpact = useSalesStore((s) => s.voidImpact);
   const receiptExtras = useSalesStore((s) => s.receiptExtras);
+  // Lo que la venta abierta dejó fiado (0 si se cobró toda o está anulada).
+  const detailCredit = detail
+    ? saleCreditOwed({
+        status: detail.status,
+        credit_amount:
+          creditBySale(
+            [detail],
+            (receiptExtras?.payments ?? [])
+              .filter((p) => p.payment_method === "credito")
+              .map((p) => ({ sale_id: detail.id, amount: p.amount })),
+          ).get(detail.id) ?? 0,
+      })
+    : 0;
   const voiding = useSalesStore((s) => s.voiding);
   const voidError = useSalesStore((s) => s.voidError);
   const clearVoidError = useSalesStore((s) => s.clearVoidError);
@@ -395,6 +436,7 @@ export default function SalesPage() {
         (s) => paymentLabelOf(s.payment_method, s.transfer_method, s.card_method),
         filtrandoItem ? nombreDelItem || "el ítem" : undefined,
         salesTaxColumnVisible(settings?.include_tax ?? true, rows),
+        rows.some((r) => saleCreditOwed(r) > 0),
       );
       const range = resolvePeriod(period, customFrom, customTo);
       const name = exportFilename(
@@ -844,6 +886,14 @@ export default function SalesPage() {
                   </span>
                   <span className="shrink-0">{STATUS_LABELS[detail.status] ?? detail.status}</span>
                 </div>
+                {detailCredit > 0 && (
+                  <p className="rounded-xl border border-warning/20 bg-warning/10 px-3 py-2 text-xs text-on-surface">
+                    <span className="font-bold text-warning">Fiado {fmtMoney(detailCredit)}.</span>{" "}
+                    {detailCredit < detail.total
+                      ? "Esa parte no entró a caja al vender: quedó en la cuenta del cliente."
+                      : "No entró a caja al vender: quedó en la cuenta del cliente."}
+                  </p>
+                )}
 
                 {detail.status === "completed" && (
                   <div className="pt-3 border-t border-outline-variant/10">

@@ -68,3 +68,33 @@ export function paymentBreakdown(sales: readonly PaidSaleRow[]): PaymentBreakdow
     credit,
   };
 }
+
+/**
+ * Lo fiado de cada venta de una LISTA (historial de Ventas), por id.
+ *
+ * La lista solo trae `payment_method`: una venta `credito` se fió entera, pero
+ * un pago dividido dice "split" y esconde si una parte quedó debiendo. Para
+ * esas se pasan sus tramos `credito` de `sale_payments`. Las que no deben nada
+ * no aparecen en el mapa.
+ */
+export function creditBySale(
+  sales: readonly { id: string; total: number | string; payment_method: string }[],
+  creditParts: readonly { sale_id: string; amount: number | string }[],
+): Map<string, number> {
+  const out = new Map<string, number>();
+  const splits = new Set<string>();
+  for (const sale of sales) {
+    if (sale.payment_method === CREDIT) {
+      const total = Number(sale.total) || 0;
+      if (total > 0) out.set(sale.id, total);
+    } else if (sale.payment_method === "split") {
+      splits.add(sale.id);
+    }
+  }
+  for (const part of creditParts) {
+    if (!splits.has(part.sale_id)) continue;
+    const amount = addMoney(out.get(part.sale_id) ?? 0, Number(part.amount) || 0);
+    if (amount > 0) out.set(part.sale_id, amount);
+  }
+  return out;
+}

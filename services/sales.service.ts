@@ -1,5 +1,6 @@
 import { createClient } from "@/utils/supabase/client";
 import { MONEY_NUM_FMT, type ExportColumn } from "@/lib/export";
+import { creditBySale } from "@/lib/sale-payments";
 
 // ---- Tipos del dominio de ventas (lectura / historial) ----
 export interface SaleListItem {
@@ -27,6 +28,12 @@ export interface SaleListItem {
    */
   item_units: number;
   item_total: number;
+  /**
+   * Cuánto de esta venta quedó FIADO: el total si se fió entera, el tramo
+   * `credito` si fue un pago dividido, 0 si se cobró toda. Es lo que la tabla
+   * resalta: una venta fiada es venta, pero esa plata no entró.
+   */
+  credit_amount: number;
 }
 
 interface SaleLine {
@@ -65,7 +72,7 @@ interface SaleLine {
 // El detalle NO hereda las métricas del ítem filtrado: son propiedades de la
 // LISTA (cuánto aportó el producto por el que se está filtrando), y adentro de
 // una venta abierta esa pregunta no existe — ahí se ven todas sus líneas.
-export interface SaleDetail extends Omit<SaleListItem, "item_count" | "item_units" | "item_total"> {
+export interface SaleDetail extends Omit<SaleListItem, "item_count" | "item_units" | "item_total" | "credit_amount"> {
   tax_rate: number;
   /** El "Atendido por" de la venta. */
   staff_name: string | null;
@@ -407,10 +414,41 @@ export async function fetchSales(
       item_count: Number(r.item_count ?? 0),
       item_units: Number(r.item_units ?? 0),
       item_total: Number(r.item_total ?? 0),
+      credit_amount: 0,
     };
   });
 
+  const credit = creditBySale(items, await fetchSplitCreditParts(items));
+  for (const item of items) item.credit_amount = credit.get(item.id) ?? 0;
+
   return { items, total: Number(raw.total ?? items.length) };
+}
+
+/**
+ * Los tramos fiados de los pagos divididos de una página. `sales_page` solo
+ * dice "split"; cuánto de eso quedó debiendo está en `sale_payments`. De a 100
+ * ids: la exportación pide páginas de 1.000 y no entran en una URL.
+ *
+ * Si la lectura falla la lista sale igual, sin resaltar esos splits: es un
+ * adorno de la tabla, no un dato del que dependa nada.
+ */
+async function fetchSplitCreditParts(
+  items: readonly SaleListItem[],
+): Promise<{ sale_id: string; amount: number }[]> {
+  const ids = items.filter((i) => i.payment_method === "split").map((i) => i.id);
+  if (ids.length === 0) return [];
+  const supabase = createClient();
+  const parts: { sale_id: string; amount: number }[] = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error } = await supabase
+      .from("sale_payments")
+      .select("sale_id, amount")
+      .in("sale_id", ids.slice(i, i + 100))
+      .eq("payment_method", "credito");
+    if (error) return [];
+    parts.push(...((data ?? []) as { sale_id: string; amount: number }[]));
+  }
+  return parts;
 }
 
 export async function fetchSaleDetail(saleId: string): Promise<SaleDetail> {
@@ -755,6 +793,14 @@ export async function fetchSalesForExport(
   }
 }
 
+/**
+ * Lo que la venta dejó fiado y sigue siendo deuda: una anulada ya no debe nada
+ * (su fiado se liberó al anular), así que no se resalta ni se exporta.
+ */
+export function saleCreditOwed(sale: Pick<SaleListItem, "status" | "credit_amount">): number {
+  return sale.status === "completed" ? sale.credit_amount : 0;
+}
+
 const SALE_STATUS_LABELS: Record<string, string> = {
   completed: "Completada",
   refunded: "Reembolsada",
@@ -771,6 +817,8 @@ export function salesExportColumns(
   paymentLabel: (sale: SaleListItem) => string,
   itemName?: string,
   showTax = true,
+  /** Columna "Fiado": solo si alguna venta exportada quedó debiendo. */
+  showCredit = false,
 ): ExportColumn<SaleListItem>[] {
   const cols: ExportColumn<SaleListItem>[] = [
     { header: "N.º", value: (s) => s.sale_number, width: 8 },
@@ -787,6 +835,11 @@ export function salesExportColumns(
       ? [{ header: "Impuesto", value: (s: SaleListItem) => s.tax_amount, width: 13, numFmt: MONEY_NUM_FMT }]
       : []),
     { header: "Total", value: (s) => s.total, width: 14, numFmt: MONEY_NUM_FMT },
+    // Lo que de ese total quedó debiendo el cliente. Una venta anulada ya no
+    // debe nada: su fiado se liberó al anular.
+    ...(showCredit
+      ? [{ header: "Fiado", value: (s: SaleListItem) => saleCreditOwed(s), width: 14, numFmt: MONEY_NUM_FMT }]
+      : []),
   ];
   if (itemName) {
     cols.push(
