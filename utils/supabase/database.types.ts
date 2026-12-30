@@ -955,6 +955,7 @@ export type Database = {
           created_by: string | null
           id: string
           notes: string | null
+          reason: string | null
           product_id: string
           quantity: number
           reference_id: string | null
@@ -967,6 +968,7 @@ export type Database = {
           created_by?: string | null
           id?: string
           notes?: string | null
+          reason?: string | null
           product_id: string
           quantity: number
           reference_id?: string | null
@@ -979,6 +981,7 @@ export type Database = {
           created_by?: string | null
           id?: string
           notes?: string | null
+          reason?: string | null
           product_id?: string
           quantity?: number
           reference_id?: string | null
@@ -4592,6 +4595,16 @@ export type Database = {
           p_product_id: string
           p_quantity: number
           p_type: string
+          p_unit_mode?: string
+        }
+        Returns: undefined
+      }
+      register_stock_withdrawal: {
+        Args: {
+          p_notes?: string
+          p_product_id: string
+          p_quantity: number
+          p_reason: string
           p_unit_mode?: string
         }
         Returns: undefined

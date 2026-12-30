@@ -7,9 +7,14 @@ import { isActiveProduct, tracksStock } from "@/services/inventory.service";
 import { applyMovement, stockUnitsOf } from "@/lib/stock";
 import { StockQuantityFields } from "@/components/StockQuantityFields";
 import { Modal } from "@/components/ui/Modal";
+import { WITHDRAWAL_REASONS, reasonLabel, type WithdrawalReason } from "@/lib/stock-withdrawal";
 
 interface StockAdjustmentModalProps {
   preselectedProductId?: string;
+  /** Con qué tipo abre. Por defecto, Entrada. */
+  initialType?: "in" | "out" | "adjust";
+  /** Motivo ya elegido al abrir (el botón "Uso personal" abre así). */
+  initialReason?: WithdrawalReason;
   onClose: () => void;
   onSuccess?: () => void;
 }
@@ -20,7 +25,13 @@ const MOVEMENT_TYPES = [
   { value: "adjust" as const, label: "Ajustar a" },
 ];
 
-export function StockAdjustmentModal({ preselectedProductId, onClose, onSuccess }: StockAdjustmentModalProps) {
+export function StockAdjustmentModal({
+  preselectedProductId,
+  initialType = "in",
+  initialReason,
+  onClose,
+  onSuccess,
+}: StockAdjustmentModalProps) {
   const addMovement = useMovementsStore((s) => s.addMovement);
   const submitting = useMovementsStore((s) => s.submitting);
   const error = useMovementsStore((s) => s.error);
@@ -28,7 +39,10 @@ export function StockAdjustmentModal({ preselectedProductId, onClose, onSuccess 
 
   const [productSearch, setProductSearch] = useState("");
   const [productId, setProductId] = useState(preselectedProductId ?? "");
-  const [type, setType] = useState<"in" | "out" | "adjust">("in");
+  const [type, setType] = useState<"in" | "out" | "adjust">(initialType);
+  // Por qué sale. Solo aplica a "Salida": es lo que separa lo que te llevaste
+  // para la casa de lo que se dañó, y lo que después se puede sumar.
+  const [reason, setReason] = useState<WithdrawalReason | null>(initialReason ?? null);
   // Cajas y unidades sueltas, igual que en el alta del producto. Antes era un
   // solo número que la base multiplicaba SIEMPRE por las unidades por caja, sin
   // decirlo: mover 5 de un producto que viene de a 24 movía 120.
@@ -87,6 +101,7 @@ export function StockAdjustmentModal({ preselectedProductId, onClose, onSuccess 
       quantity: unitsMoved,
       unit_mode: "unit",
       notes: notes || undefined,
+      reason: type === "out" ? reason ?? undefined : undefined,
     });
 
     if (ok) {
@@ -102,7 +117,7 @@ export function StockAdjustmentModal({ preselectedProductId, onClose, onSuccess 
       onClose={() => {
         if (!submitting) onClose();
       }}
-      title="Ajustar Stock"
+      title={initialReason ? `Registrar ${reasonLabel(initialReason).toLowerCase()}` : "Ajustar Stock"}
       dismissible={false}
       bodyClassName=""
     >
@@ -185,6 +200,38 @@ export function StockAdjustmentModal({ preselectedProductId, onClose, onSuccess 
             </div>
           </div>
 
+          {type === "out" && (
+            <div className="space-y-1.5">
+              <p id="withdrawal-reason-label" className="text-sm font-semibold text-on-surface">
+                ¿Por qué sale? <span className="text-on-surface-variant font-normal">(opcional)</span>
+              </p>
+              <div role="radiogroup" aria-labelledby="withdrawal-reason-label" className="flex flex-wrap gap-2">
+                {WITHDRAWAL_REASONS.map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={reason === r.id}
+                    // Tocar el elegido lo suelta: una salida sin motivo sigue valiendo.
+                    onClick={() => setReason(reason === r.id ? null : r.id)}
+                    className={`px-3.5 py-2 rounded-full text-sm font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                      reason === r.id
+                        ? "border-primary text-primary bg-primary/5"
+                        : "border-outline-variant/30 text-on-surface hover:bg-surface-container-low"
+                    }`}
+                  >
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+              {reason && (
+                <p className="text-xs text-on-surface-variant leading-relaxed">
+                  {WITHDRAWAL_REASONS.find((r) => r.id === reason)?.hint}
+                </p>
+              )}
+            </div>
+          )}
+
           <div className="space-y-2">
             <p className="text-sm font-semibold text-on-surface">
               {type === "adjust" ? "Nuevo stock" : "Cantidad"}
@@ -227,7 +274,7 @@ export function StockAdjustmentModal({ preselectedProductId, onClose, onSuccess 
               onChange={(e) => setNotes(e.target.value)}
               rows={2}
               className="w-full bg-surface-container-lowest border border-outline-variant/30 rounded-xl py-2.5 px-4 text-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary resize-none"
-              placeholder="Motivo del ajuste…"
+              placeholder={type === "out" && reason ? "Detalle, si quieres dejarlo anotado…" : "Motivo del ajuste…"}
             />
           </div>
 

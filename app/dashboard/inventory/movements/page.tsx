@@ -12,6 +12,19 @@ import { useProfile } from "@/components/ProfileProvider";
 import { can } from "@/lib/permissions";
 import type { InventoryMovement } from "@/services/inventory-movements.service";
 import { CollectionEmpty, CollectionError, CollectionFilteredEmpty, CollectionLoading } from "@/components/CollectionState";
+import { getUnitCost } from "@/services/inventory.service";
+import { useFormatMoney } from "@/lib/useMoney";
+import { displayQty } from "@/lib/stock";
+import {
+  WITHDRAWAL_REASONS,
+  inWithdrawalPeriod,
+  movementNoteText,
+  movementReason,
+  reasonLabel,
+  summarizeWithdrawals,
+  type WithdrawalPeriod,
+  type WithdrawalReason,
+} from "@/lib/stock-withdrawal";
 
 const typeLabel: Record<string, string> = {
   in: "Entrada",
@@ -36,6 +49,12 @@ const REFERENCE_LABELS: Record<string, string> = {
   production_void: "Anulación de lote",
   recipe_conversion: "Paso a receta",
 };
+
+const WITHDRAWAL_PERIODS: { id: WithdrawalPeriod; label: string }[] = [
+  { id: "month", label: "Este mes" },
+  { id: "previous", label: "Mes anterior" },
+  { id: "all", label: "Todo" },
+];
 
 const MOVEMENT_COLUMNS: DataColumn<InventoryMovement>[] = [
   {
@@ -95,7 +114,13 @@ const MOVEMENT_COLUMNS: DataColumn<InventoryMovement>[] = [
   {
     header: "Referencia",
     className: "text-xs text-on-surface-variant font-mono",
-    cell: (mov) => REFERENCE_LABELS[mov.reference_type ?? ""] ?? mov.reference_type ?? "—",
+    cell: (mov) => {
+      const origin = REFERENCE_LABELS[mov.reference_type ?? ""] ?? mov.reference_type ?? "—";
+      // Una salida manual con motivo lo dice acá: "Manual" solo no distingue
+      // lo que se dañó de lo que se llevó el dueño.
+      const reason = movementReason(mov);
+      return reason ? <span className="font-sans font-semibold text-on-surface">{reasonLabel(reason)}</span> : origin;
+    },
   },
   {
     header: "Responsable",
@@ -107,7 +132,7 @@ const MOVEMENT_COLUMNS: DataColumn<InventoryMovement>[] = [
   {
     header: "Notas",
     className: "text-xs text-on-surface-variant max-w-[200px] truncate",
-    cell: (mov) => mov.notes ?? "—",
+    cell: (mov) => movementNoteText(mov) ?? "—",
   },
 ];
 
@@ -125,8 +150,24 @@ function MovementsContent() {
   const fetchInventory = useInventoryStore((s) => s.fetchInventory);
   const products = useInventoryStore((s) => s.products);
 
-  const [adjustModalOpen, setAdjustModalOpen] = useState(false);
+  const fmtMoney = useFormatMoney();
+  const withdrawals = useMovementsStore((s) => s.withdrawals);
+  const withdrawalsLoading = useMovementsStore((s) => s.withdrawalsLoading);
+  const fetchWithdrawals = useMovementsStore((s) => s.fetchWithdrawals);
+
+  // null = cerrado; si no, con qué abre ("uso_personal" abre ya en Salida).
+  const [adjustModal, setAdjustModal] = useState<{ reason?: WithdrawalReason } | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  // Vista "salidas por motivo": qué motivo y de qué período. Sale de una
+  // lectura aparte (todas las salidas manuales), no de la lista de arriba, que
+  // trae solo lo más reciente y daría una suma cortada.
+  const [reasonFilter, setReasonFilter] = useState<WithdrawalReason | null>(null);
+  const [period, setPeriod] = useState<WithdrawalPeriod>("month");
+
+  const pickReason = (reason: WithdrawalReason | null) => {
+    setReasonFilter(reason);
+    if (reason && withdrawals === null && !withdrawalsLoading) void fetchWithdrawals();
+  };
 
   useEffect(() => {
     // Sin permiso la RLS devolvería cero filas igual; no se pide para no
@@ -136,15 +177,45 @@ function MovementsContent() {
     fetchInventory();
   }, [canMoveStock, fetchMovements, fetchInventory, filterProductId]);
 
+  // Con un motivo elegido la tabla muestra esas salidas del período; sin
+  // motivo, el historial de siempre.
+  const reasonRows = useMemo(() => {
+    if (!reasonFilter) return [];
+    const now = new Date();
+    return (withdrawals ?? []).filter(
+      (m) =>
+        movementReason(m) === reasonFilter &&
+        inWithdrawalPeriod(m.created_at, period, now) &&
+        (!filterProductId || m.product_id === filterProductId),
+    );
+  }, [withdrawals, reasonFilter, period, filterProductId]);
+
+  const baseRows = reasonFilter ? reasonRows : movements;
+
   const filteredMovements = useMemo(
     () =>
       !searchQuery
-        ? movements
-        : movements.filter((m) =>
+        ? baseRows
+        : baseRows.filter((m) =>
             m.products?.name?.toLowerCase().includes(searchQuery.toLowerCase())
           ),
-    [movements, searchQuery]
+    [baseRows, searchQuery]
   );
+
+  // Valor al costo ACTUAL de cada producto. Sin permiso de costos el inventario
+  // llega sin `purchase_price` y el resumen simplemente no muestra plata.
+  const reasonSummary = useMemo(() => {
+    const byId = new Map(products.map((p) => [p.id, p]));
+    return summarizeWithdrawals(reasonRows, (id) => {
+      const product = byId.get(id);
+      return product ? getUnitCost(product) : null;
+    });
+  }, [reasonRows, products]);
+
+  const refreshAll = () => {
+    fetchMovements(filterProductId ?? undefined);
+    if (withdrawals !== null) void fetchWithdrawals();
+  };
 
   // La página entera es historial de stock: sin el permiso no hay nada que
   // mostrar, y mostrar una tabla vacía haría pensar que no hubo movimientos.
@@ -186,7 +257,14 @@ function MovementsContent() {
             ← Volver a inventario
           </Link>
           <button
-            onClick={() => setAdjustModalOpen(true)}
+            type="button"
+            onClick={() => setAdjustModal({ reason: "uso_personal" })}
+            className="text-sm font-semibold py-2.5 px-4 rounded-xl border border-outline-variant/30 text-on-surface hover:bg-surface-container-low transition-colors"
+          >
+            Uso personal
+          </button>
+          <button
+            onClick={() => setAdjustModal({})}
             className="bg-primary hover:bg-primary-dim text-white text-sm font-semibold py-2.5 px-4 rounded-xl shadow-lg shadow-primary/20 transition-colors flex items-center justify-center gap-2"
           >
             <IconPlus className="w-4 h-4" />
@@ -204,15 +282,78 @@ function MovementsContent() {
         </div>
       )}
 
+      {/* Salidas que no son ventas, por motivo. "Todos" es el historial completo. */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Ver salidas por motivo">
+          {[{ id: null, label: "Todos los movimientos" }, ...WITHDRAWAL_REASONS].map((r) => (
+            <button
+              key={r.id ?? "all"}
+              type="button"
+              aria-pressed={reasonFilter === r.id}
+              onClick={() => pickReason(r.id)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors ${
+                reasonFilter === r.id
+                  ? "bg-primary/10 border-primary/40 text-primary"
+                  : "bg-surface-container border-outline-variant/10 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high"
+              }`}
+            >
+              {r.label}
+            </button>
+          ))}
+        </div>
+
+        {reasonFilter && (
+          <div className="rounded-2xl border border-outline-variant/15 bg-surface-container px-5 py-4 space-y-3">
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Período">
+              {WITHDRAWAL_PERIODS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  aria-pressed={period === p.id}
+                  onClick={() => setPeriod(p.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                    period === p.id
+                      ? "bg-primary/10 border-primary/40 text-primary"
+                      : "border-outline-variant/20 text-on-surface-variant hover:text-on-surface"
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+            {withdrawalsLoading || withdrawals === null ? (
+              <p className="text-sm text-on-surface-variant">Sumando salidas…</p>
+            ) : (
+              <div className="flex flex-wrap items-end gap-x-8 gap-y-2" aria-live="polite">
+                <div>
+                  <p className="text-xs text-on-surface-variant">{reasonLabel(reasonFilter)}</p>
+                  <p className="text-2xl font-black text-on-surface tabular-nums">
+                    {reasonSummary.cost != null ? fmtMoney(reasonSummary.cost) : `${reasonSummary.count} salida${reasonSummary.count === 1 ? "" : "s"}`}
+                  </p>
+                </div>
+                <p className="text-xs text-on-surface-variant leading-relaxed max-w-md">
+                  {reasonSummary.count === 0
+                    ? "No hay salidas con este motivo en el período."
+                    : `${reasonSummary.count} salida${reasonSummary.count === 1 ? "" : "s"} · ${displayQty(reasonSummary.units)} unidad${reasonSummary.units === 1 ? "" : "es"}.`}
+                  {reasonSummary.cost != null && " Valorado al costo actual de cada producto: es lo que te costó esa mercancía, no lo que habrías cobrado."}
+                  {reasonSummary.cost != null && reasonSummary.withoutCost > 0 &&
+                    ` ${reasonSummary.withoutCost} sin costo cargado no entra${reasonSummary.withoutCost === 1 ? "" : "n"} en la suma.`}
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {error && <CollectionError message={error} onRetry={fetchMovements} />}
 
       {loading ? (
         <CollectionLoading label="Cargando movimientos…" />
-      ) : movements.length === 0 ? (
+      ) : movements.length === 0 && !reasonFilter ? (
         filterProductId ? (
           <CollectionFilteredEmpty title="No hay movimientos para este producto" action={{ label: "Limpiar filtro", href: "/dashboard/inventory/movements" }} />
         ) : (
-          <CollectionEmpty icon={<IconBox className="h-8 w-8" />} title="Aún no hay movimientos" description="Los movimientos se registran automáticamente con cada compra o venta. También puedes hacer ajustes manuales." action={{ label: "Hacer ajuste manual", onClick: () => setAdjustModalOpen(true) }} />
+          <CollectionEmpty icon={<IconBox className="h-8 w-8" />} title="Aún no hay movimientos" description="Los movimientos se registran automáticamente con cada compra o venta. También puedes hacer ajustes manuales." action={{ label: "Hacer ajuste manual", onClick: () => setAdjustModal({}) }} />
         )
       ) : (
         <div className="bg-surface-container rounded-3xl border border-outline-variant/10 shadow-sm overflow-hidden">
@@ -232,18 +373,27 @@ function MovementsContent() {
             </div>
           </div>
           {filteredMovements.length === 0 ? (
-            <CollectionFilteredEmpty title="Ningún movimiento coincide con la búsqueda" action={{ label: "Limpiar búsqueda", onClick: () => setSearchQuery("") }} />
+            reasonFilter && !searchQuery ? (
+              <CollectionFilteredEmpty
+                title={`No hay salidas por «${reasonLabel(reasonFilter)}» en este período`}
+                action={{ label: "Ver todos los movimientos", onClick: () => pickReason(null) }}
+              />
+            ) : (
+              <CollectionFilteredEmpty title="Ningún movimiento coincide con la búsqueda" action={{ label: "Limpiar búsqueda", onClick: () => setSearchQuery("") }} />
+            )
           ) : (
             <DataTable rows={filteredMovements} rowKey={(m) => m.id} minWidth={700} caption="Movimientos de inventario" columns={MOVEMENT_COLUMNS} />
           )}
         </div>
       )}
 
-      {adjustModalOpen && (
+      {adjustModal && (
         <StockAdjustmentModal
           preselectedProductId={filterProductId ?? undefined}
-          onClose={() => setAdjustModalOpen(false)}
-          onSuccess={() => fetchMovements(filterProductId ?? undefined)}
+          initialType={adjustModal.reason ? "out" : "in"}
+          initialReason={adjustModal.reason}
+          onClose={() => setAdjustModal(null)}
+          onSuccess={refreshAll}
         />
       )}
     </div>

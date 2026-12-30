@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { toMessage } from "@/lib/errors";
+import { parseSaleNumberQuery } from "@/lib/sale-search";
 import * as salesService from "@/services/sales.service";
 import type {
   SaleListItem,
@@ -80,6 +81,9 @@ interface SalesState {
 }
 
 
+/** Turno de `fetchSales`: ver el comentario en la acción. */
+let fetchSeq = 0;
+
 export const useSalesStore = create<SalesState>((set, get) => ({
   sales: [],
   total: 0,
@@ -107,16 +111,31 @@ export const useSalesStore = create<SalesState>((set, get) => ({
 
   fetchSales: async () => {
     const { period, customFrom, customTo, page, customerQuery, paymentMethod, transferMethod, itemFilter } = get();
+    // Solo cuenta la última búsqueda pedida: una respuesta vieja que llega
+    // tarde (se siguió escribiendo en el buscador) no pisa a la nueva.
+    const seq = ++fetchSeq;
     set({ loading: true, error: null });
     try {
+      // Un número en el buscador es "la venta N.º tal": se busca en TODO el
+      // historial, sin período ni filtros, y sin tarjetas de resumen (no hay
+      // período que resumir).
+      const saleNumber = parseSaleNumberQuery(customerQuery);
+      if (saleNumber != null) {
+        const found = await salesService.fetchSaleByNumber(saleNumber);
+        if (seq !== fetchSeq) return;
+        set({ sales: found.items, total: found.total, summary: null, loading: false });
+        return;
+      }
       const range = salesService.resolvePeriod(period, customFrom, customTo);
       // En paralelo: son consultas independientes y la página las necesita a las dos.
       const [pageResult, summary] = await Promise.all([
         salesService.fetchSales(range, page, undefined, customerQuery, paymentMethod, transferMethod, itemFilter),
         salesService.fetchSalesSummary(range, customerQuery, paymentMethod, transferMethod, itemFilter),
       ]);
+      if (seq !== fetchSeq) return;
       set({ sales: pageResult.items, total: pageResult.total, summary, loading: false });
     } catch (e) {
+      if (seq !== fetchSeq) return;
       set({ error: toMessage(e), loading: false });
     }
   },
@@ -201,6 +220,8 @@ export const useSalesStore = create<SalesState>((set, get) => ({
 
   fetchExportRows: async () => {
     const { period, customFrom, customTo, customerQuery, paymentMethod, transferMethod, itemFilter } = get();
+    const saleNumber = parseSaleNumberQuery(customerQuery);
+    if (saleNumber != null) return (await salesService.fetchSaleByNumber(saleNumber)).items;
     return salesService.fetchSalesForExport(
       salesService.resolvePeriod(period, customFrom, customTo),
       customerQuery,
@@ -227,6 +248,8 @@ export const useSalesStore = create<SalesState>((set, get) => ({
       // recalcula el resumen: recargar la tabla haría parpadear el listado
       // detrás del modal, y la fila ya quedó marcada como anulada.
       const { period, customFrom, customTo, customerQuery, paymentMethod, transferMethod, itemFilter } = get();
+      // Buscando por número no hay tarjetas que recalcular.
+      if (parseSaleNumberQuery(customerQuery) != null) return result;
       salesService
         .fetchSalesSummary(
           salesService.resolvePeriod(period, customFrom, customTo),

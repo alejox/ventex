@@ -208,6 +208,24 @@ Un producto se vende por peso o medida cuando su `unit` mide (kg, g, lb, L, ml, 
 - **La libra no se convierte**: `lb` en `lib/units.ts` son 453,59 g y la "libra" del mostrador colombiano son 500 g. Un producto en `lb` se pesa en libras y nada más; no agregues conversión kg↔lb en la ventana de pesar.
 - **Tolerancia a la migración sin aplicar**: `settings` se lee con `select *` y la columna que falta vale 0; Ajustes solo manda `weight_round_step` si cambió.
 
+# Buscar una venta por su número
+
+El buscador del historial de Ventas acepta el N.º de la venta (el "Venta N.º" del recibo) además del nombre del cliente. `parseSaleNumberQuery` (`lib/sale-search.ts`, puro) decide: un número solo, o con "#", "venta", "factura", "n.º" adelante, es el número; lo demás es un nombre.
+
+- **Por número se busca en TODO el historial** (`fetchSaleByNumber`: lectura directa de `sales` con su RLS, sin migración). El período, los filtros y las tarjetas se esconden: el historial abre en "Este mes" y una venta vieja no aparecería nunca. Enter abre la venta encontrada (con `preventDefault`: sin él, el mismo Enter aprieta el botón de cerrar del modal recién abierto).
+- **Atajos**: Ctrl+K con un número ofrece "Abrir la venta N.º N" (`filterCommands`, solo si Ventas está en el menú de esa persona) y lleva a `/dashboard/sales?venta=N`.
+- **"¿Ya me pagaron?" en el detalle**: los abonos bajan el saldo del CLIENTE, no una venta. El detalle de una venta fiada muestra el saldo de hoy (`receiptExtras.customerBalance`, `creditStanding`): "Ya está paga" si no debe nada; si debe, cuánto en total, aclarando que puede incluir otras ventas. No inventes un "saldo de esta venta": no existe en la base.
+- Facturación (`/dashboard/billing`) ya buscaba por número; son documentos distintos de las ventas del POS.
+
+# Salidas que no son ventas: uso personal, dañado, vencido, regalo (`20261231110000`)
+
+Lo que el dueño se lleva para la casa NO es una venta en $0 (infla ventas, baja el ticket) ni un fiado a su nombre (deuda que nadie cobra): es una salida manual de inventario con MOTIVO.
+
+- `inventory_movements.reason` ∈ `uso_personal|danado|vencido|regalo|otro` (NULL en todo lo demás). Lo escribe `register_stock_withdrawal(product, qty, reason, notes, unit_mode)`, que llama a `register_manual_movement(…, 'out', …)` SIN tocarla (permiso `inventory_stock`, tope de stock, kardex) y estampa el motivo en el movimiento recién escrito, en la misma transacción. La lista de motivos vive en tres lugares: el CHECK, el RPC y `WITHDRAWAL_REASONS` (`lib/stock-withdrawal.ts`); `tests/stock-withdrawal.test.ts` los compara.
+- **Sin la migración funciona igual**: ante `PGRST202` la salida va por `register_manual_movement` con el motivo como prefijo de la nota ("Uso personal · …"), y `movementReason`/`movementNoteText` leen las dos formas.
+- **UI**: en "Ajustar stock", el tipo Salida pide "¿Por qué sale?" (opcional). Movimientos tiene el botón "Uso personal" y filtros por motivo con período y total AL COSTO ACTUAL (`summarizeWithdrawals` + `getUnitCost`; sin permiso de costos muestra solo cantidades). El resumen sale de `fetchManualWithdrawals` (pagina todo), no de la lista general, que trae solo lo más reciente.
+- No toca caja, ventas, fiado ni Finanzas. Un producto que "no lleva inventario" no tiene salida que registrar.
+
 # Catálogo: un servicio vive SOLO en `services`
 
 A service is one row in `public.services` — never also a `products` row. It used to be both, matched by name with `ilike`, and the sync was one-way and swallowed by empty `catch {}`; measured in production before `20260815000000_services_single_source_of_truth.sql`, **zero** pairs were actually in sync. `services` wins because it holds `duration_minutes`/`description` and is the FK target of `appointments.service_id`, `sale_items.service_id`, and the public booking site.

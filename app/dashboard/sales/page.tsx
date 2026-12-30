@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { IconShoppingCart, IconWallet, IconTrendingUp, IconSearch } from "@/app/assets/icons/DashboardIcons";
 import { usePrintSettingsStore } from "@/stores/print-settings.store";
 import { normalizeReceiptSettings } from "@/lib/receipt-settings";
@@ -22,7 +22,7 @@ import {
   type SaleVoidImpact,
 } from "@/services/sales.service";
 import { Select } from "@/components/ui/Select";
-import { formatQty } from "@/lib/stock";
+import { displayQty, formatQty } from "@/lib/stock";
 import { COLOMBIA_TRANSFER_METHODS, getTransferMethodName } from "@/config/transferMethods";
 import { getCardMethodName } from "@/config/cardMethods";
 import { DataTable, type DataColumn } from "@/components/DataTable";
@@ -39,7 +39,10 @@ import { downloadCsv, downloadXlsx, exportFilename, inclusiveEnd, sheet } from "
 import { toISODate, todayISO } from "@/lib/date";
 import { ExportButtons } from "@/components/ui/ExportButtons";
 import { Modal } from "@/components/ui/Modal";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { saleTaxLabel } from "@/lib/sale-tax";
+import { creditStanding, parseSaleNumberQuery } from "@/lib/sale-search";
 
 const formatDate = (iso: string) =>
   new Date(iso).toLocaleString("es-CO", {
@@ -233,6 +236,24 @@ function voidImpactLines(impact: SaleVoidImpact | null, formatMoney: MoneyFormat
   return lines;
 }
 
+/**
+ * `?venta=1234` (el atajo de Ctrl+K "Abrir la venta N.º 1234"): pone el número
+ * en el buscador y limpia la URL para que recargar no repita la búsqueda. En
+ * su propio componente dentro de `<Suspense>`, como exige `useSearchParams`.
+ */
+function SaleNumberParam({ onNumber }: { onNumber: (text: string) => void }) {
+  const params = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const venta = params.get("venta");
+  useEffect(() => {
+    if (!venta) return;
+    if (parseSaleNumberQuery(venta) != null) onNumber(venta);
+    router.replace(pathname, { scroll: false });
+  }, [venta, onNumber, router, pathname]);
+  return null;
+}
+
 export default function SalesPage() {
   const fmtMoney = useFormatMoney();
   const sales = useSalesStore((s) => s.sales);
@@ -332,8 +353,22 @@ export default function SalesPage() {
 
   // Lo que se está tecleando, que va por delante de la búsqueda aplicada.
   const [searchInput, setSearchInput] = useState(customerQuery);
+  // Un número en el buscador es el N.º de la venta (el del recibo): se busca
+  // en todo el historial y el período y los filtros dejan de aplicar.
+  const searchedNumber = parseSaleNumberQuery(customerQuery);
+  const byNumber = searchedNumber != null;
   const hasActiveFilters =
     period !== "all" || Boolean(customerQuery || paymentMethod || transferMethod) || filtrandoItem;
+
+  // Desde el atajo `?venta=`: va directo al buscador aplicado, sin esperar el
+  // debounce de lo que se teclea.
+  const searchSaleNumber = useCallback(
+    (text: string) => {
+      setSearchInput(text);
+      void setCustomerQuery(text);
+    },
+    [setCustomerQuery],
+  );
 
   const clearFilters = () => {
     setPeriod("all");
@@ -478,26 +513,51 @@ export default function SalesPage() {
         <p role="alert" className="-mt-3 text-xs text-error">{exportError}</p>
       )}
 
-      {/* Búsqueda por cliente. Filtra en el servidor, no sobre la página
-          cargada: buscar solo entre 50 filas daría resultados que mienten. */}
+      <Suspense fallback={null}>
+        <SaleNumberParam onNumber={searchSaleNumber} />
+      </Suspense>
+
+      {/* Búsqueda por N.º de venta o por cliente. Filtra en el servidor, no
+          sobre la página cargada: buscar solo entre 50 filas daría resultados
+          que mienten. */}
       <div className="relative max-w-sm">
         <IconSearch className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-on-surface-variant pointer-events-none" />
         <input
           type="search"
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
-          placeholder="Buscar por cliente…"
+          onKeyDown={(e) => {
+            // Enter con la venta ya encontrada la abre: número, Enter, y listo.
+            if (e.key === "Enter" && byNumber && searchInput === customerQuery && sales.length === 1 && !loading) {
+              // Sin esto el mismo Enter sigue de largo: el foco ya pasó al
+              // modal y "aprieta" su botón de cerrar.
+              e.preventDefault();
+              openDetail(sales[0].id);
+            }
+          }}
+          aria-label="Buscar por número de venta o por cliente"
+          placeholder="N.º de venta o nombre del cliente…"
           className="w-full pl-10 pr-4 py-2.5 bg-surface-container border border-outline-variant/20 rounded-xl text-sm text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/50 transition-shadow"
         />
       </div>
 
-      {customerQuery && (
+      {byNumber && (
+        <p className="text-xs text-on-surface-variant -mt-3" role="status">
+          Buscando la venta N.º {searchedNumber} en todo el historial: el período y los demás filtros no
+          aplican.{sales.length === 1 && !loading ? " Presiona Enter para abrirla." : ""}
+        </p>
+      )}
+
+      {customerQuery && !byNumber && (
         <p className="text-xs text-on-surface-variant -mt-3">
           Mostrando solo ventas de clientes que coinciden con «{customerQuery}». Las ventas sin
           cliente asignado (De Paso) quedan fuera.
         </p>
       )}
 
+      {/* Buscando por número no hay período ni filtros que elegir, ni un
+          resumen que mostrar: quedarían ahí sin efecto y confundirían. */}
+      {!byNumber && (<>
       {/* Período. Manda sobre las tarjetas Y sobre la tabla: los totales salen
           del servidor para el período completo, no de las filas visibles. */}
       <div className="flex flex-wrap items-center gap-2">
@@ -717,13 +777,20 @@ export default function SalesPage() {
         ))}
       </div>
 
+      </>)}
+
       {/* Tabla */}
       <div className="bg-surface-container rounded-3xl border border-outline-variant/10 shadow-sm overflow-hidden">
         {error && <div className="m-5"><CollectionError message={error} onRetry={fetchSales} /></div>}
         {loading ? (
           <CollectionLoading label="Cargando ventas…" />
         ) : sales.length === 0 ? (
-          hasActiveFilters ? (
+          byNumber ? (
+            <CollectionFilteredEmpty
+              title={`No hay ninguna venta con el N.º ${searchedNumber}`}
+              action={{ label: "Limpiar búsqueda", onClick: () => { setSearchInput(""); setCustomerQuery(""); } }}
+            />
+          ) : hasActiveFilters ? (
             <CollectionFilteredEmpty title="No hay ventas con estos filtros" action={{ label: "Limpiar filtros", onClick: clearFilters }} />
           ) : (
             <CollectionEmpty icon={<IconShoppingCart className="h-8 w-8" />} title="Aún no hay ventas" description="Registra una venta desde el Punto de Venta para verla en este historial." />
@@ -811,7 +878,7 @@ export default function SalesPage() {
                       <div>
                         <p className="text-sm font-medium text-on-surface">{item.product_name}</p>
                         <p className="text-[11px] text-on-surface-variant mt-0.5">
-                          {item.quantity} × {fmtMoney(item.unit_price)}
+                          {displayQty(item.quantity)} × {fmtMoney(item.unit_price)}
                           {item.unit_kind === "package"
                             ? ` · Caja x${item.units_per_item} u. (${item.quantity * item.units_per_item} uds.)`
                             : item.sku
@@ -890,11 +957,46 @@ export default function SalesPage() {
                   <span className="shrink-0">{STATUS_LABELS[detail.status] ?? detail.status}</span>
                 </div>
                 {detailCredit > 0 && (
-                  <p className="rounded-xl border border-warning/20 bg-warning/10 px-3 py-2 text-xs text-on-surface">
-                    <span className="font-bold text-warning">Fiado {fmtMoney(detailCredit)}.</span>{" "}
-                    {detailCredit < detail.total
-                      ? "Esa parte no entró a caja al vender: quedó en la cuenta del cliente."
-                      : "No entró a caja al vender: quedó en la cuenta del cliente."}
+                  <div className="rounded-xl border border-warning/20 bg-warning/10 px-3 py-2 text-xs text-on-surface space-y-1">
+                    <p>
+                      <span className="font-bold text-warning">Fiado {fmtMoney(detailCredit)}.</span>{" "}
+                      {detailCredit < detail.total
+                        ? "Esa parte no entró a caja al vender: quedó en la cuenta del cliente."
+                        : "No entró a caja al vender: quedó en la cuenta del cliente."}
+                    </p>
+                    {/* "¿Ya me pagaron?" Los abonos bajan el saldo del cliente,
+                        no una venta puntual: lo que se puede decir con certeza
+                        es cuánto debe HOY. */}
+                    {creditStanding(receiptExtras?.customerBalance) === "settled" && (
+                      <p>
+                        <span className="font-bold text-success">Ya está paga:</span>{" "}
+                        {detail.customer_name ?? "el cliente"} hoy no debe nada.
+                      </p>
+                    )}
+                    {creditStanding(receiptExtras?.customerBalance) === "owes" && (
+                      <p>
+                        Hoy {detail.customer_name ?? "el cliente"} debe en total{" "}
+                        <span className="font-bold">{fmtMoney(receiptExtras?.customerBalance ?? 0)}</span> (puede incluir
+                        otras ventas).{" "}
+                        <Link href="/dashboard/credits" className="font-semibold text-primary-ink underline-offset-2 hover:underline">
+                          Ver cuentas por cobrar
+                        </Link>
+                      </p>
+                    )}
+                  </div>
+                )}
+                {detail.status === "completed" && detailCredit === 0 && !detailLoading && (
+                  <p className="rounded-xl border border-success/20 bg-success/10 px-3 py-2 text-xs text-on-surface">
+                    <span className="font-bold text-success">Cobrada.</span>{" "}
+                    {Number(detail.total) > 0
+                      ? "Toda la venta se pagó al momento de vender."
+                      : "Venta de total cero: no había nada que cobrar."}
+                  </p>
+                )}
+                {detail.status !== "completed" && !detailLoading && (
+                  <p className="rounded-xl border border-outline-variant/20 bg-surface-container-low px-3 py-2 text-xs text-on-surface-variant">
+                    Esta venta está {(STATUS_LABELS[detail.status] ?? detail.status).toLowerCase()}: no cuenta como vendida ni
+                    como deuda.
                   </p>
                 )}
 
