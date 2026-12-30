@@ -20,7 +20,7 @@ import { toCents, fromCents } from "@/lib/money-sum";
 import { icuiRateFor, icuiAmountFor } from "@/lib/icui";
 import { bestOtherPrice, purchaseLineUnitCost, type DistributorPrice } from "@/lib/price-comparison";
 import type { Product } from "@/services/inventory.service";
-import { getUnitCost, isServiceItem, tracksStock } from "@/services/inventory.service";
+import { getUnitCost, isActiveProduct, isServiceItem, tracksStock } from "@/services/inventory.service";
 import { needsRestock } from "@/lib/stock";
 import type { PurchaseInvoice } from "@/services/purchases.service";
 import { totalUnitsOf, lineTotalOf } from "@/services/purchases.service";
@@ -357,11 +357,13 @@ export function PurchaseForm({ editingInvoice, initialLines }: PurchaseFormProps
 
   // Una compra ingresa mercadería al inventario. Un servicio no se le compra a
   // un proveedor ni suma existencias, así que no aparece en el selector.
+  // Lo archivado tampoco: para volver a comprarlo primero se activa.
   const filteredProducts = useMemo(
     () =>
       products.filter(
         (p) =>
           !isServiceItem(p) &&
+          isActiveProduct(p) &&
           (p.name.toLowerCase().includes(productSearch.toLowerCase()) ||
             p.sku.toLowerCase().includes(productSearch.toLowerCase()))
       ),

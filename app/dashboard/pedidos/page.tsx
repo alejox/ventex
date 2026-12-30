@@ -14,6 +14,8 @@ export default async function PedidosPage() {
     // Pedidos es reposición: se le compra a un proveedor. Un servicio no tiene
     // existencias que reponer, así que no entra en esta pantalla.
     .neq("unit", SERVICE_UNIT)
+    // Lo archivado salió del catálogo: no se repone ni se sugiere pedir.
+    .eq("status", "active")
     .order("name");
 
   const { data: categories } = await supabase

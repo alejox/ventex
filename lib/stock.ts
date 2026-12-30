@@ -1,4 +1,4 @@
-import { tracksStock } from "@/services/inventory.service";
+import { isActiveProduct, tracksStock } from "@/services/inventory.service";
 
 // `tracksStock` vive junto a `isServiceItem` —en la capa que conoce el catálogo—
 // y se reexporta acá porque este es el módulo al que pregunta todo lo que
@@ -51,14 +51,19 @@ export function stockStatusOf(level: number, minimumStock: number): StockStatus 
  * en 7, no menos. "Agotado" sigue existiendo como filtro para bajar el detalle.
  *
  * Lo que no lleva inventario nunca entra: no tiene existencias que reponer.
+ * Lo archivado tampoco (si la fila trae `status`).
  */
 export function needsRestock(product: {
   stock_level: number;
   minimum_stock: number;
   unit?: string | null;
   tracks_stock?: boolean | null;
+  status?: string | null;
 }): boolean {
   if (!tracksStock(product)) return false;
+  // Lo archivado no se repone: nadie piensa volver a comprarlo, y dejarlo acá
+  // llenaba el Panel y los pedidos sugeridos de productos fuera del catálogo.
+  if (!isActiveProduct(product)) return false;
   return stockStatusOf(product.stock_level, product.minimum_stock) !== "optimal";
 }
 
