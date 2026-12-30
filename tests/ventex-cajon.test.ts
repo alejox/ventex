@@ -11,7 +11,7 @@ import {
   VENTEX_CAJON_URL,
   type DrawerAgentResult,
 } from "../lib/ventex-cajon";
-import { openCashDrawer, testCashDrawer } from "../services/ventex-cajon.service";
+import { openCashDrawer, openCashDrawerForSale, testCashDrawer } from "../services/ventex-cajon.service";
 
 /** Registra cada llamada a Ventex Cajón y contesta lo que se le pida. */
 function fakeAgent(result: DrawerAgentResult = { ok: true, duplicate: false }) {
@@ -214,6 +214,47 @@ test("Se corta a los N ms: no lanza, devuelve timeout", async () => {
   const r = await openCashDrawer("v", { fetchImpl: f.impl, timeoutMs: 50 });
   assert.deepEqual(r, { ok: false, error: AGENT_TIMEOUT, message: null });
   assert.ok(Date.now() - started < 1000);
+});
+
+test("Al vender: si el primer intento no responde, reintenta con el MISMO requestId", async () => {
+  // El primero se cuelga hasta que lo abortan; el segundo contesta. Con el
+  // mismo id, si el primero sí hubiera abierto, el programa diría `duplicate`.
+  let n = 0;
+  const f = fakeFetch(({ init }) => {
+    n++;
+    if (n === 1) {
+      return new Promise((_, reject) => {
+        init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    }
+    return Promise.resolve(Response.json({ ok: true, opened: true }));
+  });
+  const r = await openCashDrawerForSale("venta-7", { fetchImpl: f.impl, timeoutMs: 30, retryTimeoutMs: 500 });
+  assert.deepEqual(r, { ok: true, duplicate: false });
+  const ids = f.calls.map((c) => JSON.parse(String(c.init.body)).requestId);
+  assert.deepEqual(ids, ["venta-7", "venta-7"]);
+});
+
+test("Al vender: si abre a la primera, no hay segunda llamada", async () => {
+  const f = fakeFetch(async () => Response.json({ ok: true, opened: true }));
+  await openCashDrawerForSale("venta-8", { fetchImpl: f.impl });
+  assert.equal(f.calls.length, 1);
+});
+
+test("Al vender: un error que SÍ contestó el programa no se reintenta", async () => {
+  const f = fakeFetch(async () => Response.json({ ok: false, error: "printer_not_found" }, { status: 500 }));
+  const r = await openCashDrawerForSale("venta-9", { fetchImpl: f.impl });
+  assert.equal(r.ok, false);
+  assert.equal(f.calls.length, 1);
+});
+
+test("Al vender: programa cerrado las dos veces, falla sin lanzar", async () => {
+  const f = fakeFetch(async () => {
+    throw new TypeError("Failed to fetch");
+  });
+  const r = await openCashDrawerForSale("venta-10", { fetchImpl: f.impl });
+  assert.deepEqual(r, { ok: false, error: AGENT_UNREACHABLE, message: null });
+  assert.equal(f.calls.length, 2);
 });
 
 test("Respuesta sin JSON: falla, no lanza", async () => {

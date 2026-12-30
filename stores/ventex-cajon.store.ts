@@ -2,6 +2,7 @@ import { create } from "zustand";
 import {
   openDrawerAfterSale,
   parseAutoOpen,
+  SALE_RETRY_TIMEOUT_MS,
   serializeAutoOpen,
   VENTEX_CAJON_STORAGE_KEY,
   type DrawerAgentResult,
@@ -77,11 +78,14 @@ const readAutoOpen = (): boolean => {
 let drawerSeq = 0;
 
 export const useVentexCajonStore = create<VentexCajonState>((set, get) => {
-  const openTracked = async (requestId: string): Promise<DrawerAgentResult> => {
+  const openTracked = async (
+    requestId: string,
+    open: (id: string) => Promise<DrawerAgentResult>,
+  ): Promise<DrawerAgentResult> => {
     const seq = ++drawerSeq;
     const started = Date.now();
     set({ saleDrawer: { status: "opening" } });
-    const result = await cajonService.openCashDrawer(requestId);
+    const result = await open(requestId);
     const ms = Date.now() - started;
     if (seq === drawerSeq) {
       set({ saleDrawer: result.ok ? { status: "opened", ms } : { status: "failed", error: result.error, ms } });
@@ -132,13 +136,17 @@ export const useVentexCajonStore = create<VentexCajonState>((set, get) => {
         paymentMethod,
         splits,
         requestId,
-        open: openTracked,
+        open: (id) => openTracked(id, cajonService.openCashDrawerForSale),
         onFailure,
       });
       if (enabled && !called && outcome !== "failed") set({ saleDrawer: { status: "skipped" } });
       return called;
     },
 
-    retry: () => openTracked(crypto.randomUUID()),
+    // A mano hay una persona esperando el resultado: un solo intento, paciente.
+    retry: () =>
+      openTracked(crypto.randomUUID(), (id) =>
+        cajonService.openCashDrawer(id, { timeoutMs: SALE_RETRY_TIMEOUT_MS }),
+      ),
   };
 });
