@@ -156,3 +156,25 @@ export function openDrawerAfterSale(params: {
     });
   return true;
 }
+
+/**
+ * Quién puede abrir el cajón SIN que haya entrado plata.
+ *
+ * El botón "Abrir cajón" del POS abre el cajón sin venta, abono ni retiro que
+ * lo justifique: es del dueño y del administrador (`isWorker` es false para
+ * los dos). Al cajero el cajón se le abre solo cuando registra efectivo.
+ */
+export function canOpenDrawerAtWill(isWorker: boolean): boolean {
+  return !isWorker;
+}
+
+/**
+ * ¿Sale el botón de cajón en el modal de "¡Venta exitosa!"?
+ *
+ * Dueño y administrador: siempre. Cajero: solo para REINTENTAR una apertura
+ * que falló en esa venta — si no, con cobrar con tarjeta ya tendría un botón
+ * para abrir el cajón cuando quisiera, que es justo lo que se le quitó.
+ */
+export function showDrawerButtonAfterSale(isWorker: boolean, drawerStatus: string | null | undefined): boolean {
+  return canOpenDrawerAtWill(isWorker) || drawerStatus === "failed";
+}

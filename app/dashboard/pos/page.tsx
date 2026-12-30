@@ -68,7 +68,7 @@ import { discountBreakdown } from "@/lib/pos-discount-breakdown";
 import { useCashDrawerStore } from "@/stores/cash-drawer.store";
 import { canKickWith } from "@/lib/cash-drawer";
 import { useVentexCajonStore } from "@/stores/ventex-cajon.store";
-import { saleFailureHint, type DrawerAgentResult } from "@/lib/ventex-cajon";
+import { canOpenDrawerAtWill, saleFailureHint, showDrawerButtonAfterSale, type DrawerAgentResult } from "@/lib/ventex-cajon";
 import {
   fetchCustomerPromoTarget,
   availableReward,
@@ -1337,7 +1337,10 @@ function POSContent() {
             ownerUsesShifts={ownerUsesShifts && currentShiftResolved}
             onOpenShift={() => setIsOpenShiftOpen(true)}
             onOpenWithdrawal={() => setIsWithdrawalOpen(true)}
-            onOpenDrawer={cajonEnabled ? () => openDrawerForCash({ confirm: true }) : null}
+            // Abrir el cajón sin venta es del dueño/admin, no del cajero.
+            onOpenDrawer={
+              cajonEnabled && canOpenDrawerAtWill(isWorker) ? () => openDrawerForCash({ confirm: true }) : null
+            }
             openCloseShift={openCloseShift}
             topSlot={
               hasAppointments ? (
@@ -1764,7 +1767,14 @@ function POSContent() {
           whatsappLink={promoSend?.link ?? null}
           customerName={promoSend?.name ?? null}
           onOpenDrawer={
-            cajonEnabled ? () => void retryCajon() : drawerReady ? handleOpenDrawerManually : null
+            cajonEnabled
+              ? // El cajero solo lo ve para reintentar una apertura que falló.
+                showDrawerButtonAfterSale(isWorker, saleDrawer.status)
+                ? () => void retryCajon()
+                : null
+              : drawerReady
+                ? handleOpenDrawerManually
+                : null
           }
           drawerStatus={cajonEnabled ? saleDrawer : null}
         />

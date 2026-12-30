@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   AGENT_TIMEOUT,
   AGENT_UNREACHABLE,
+  canOpenDrawerAtWill,
+  showDrawerButtonAfterSale,
   openDrawerAfterSale,
   parseAgentResponse,
   parseAutoOpen,
@@ -362,4 +364,19 @@ test("Fuera de una venta (abono, devolución, botón): abre solo si la opción e
   assert.notEqual(ids[0], ids[1], "cada apertura lleva un id nuevo: si no, el programa la daría por repetida");
   // No pisa el estado del modal de la última venta.
   assert.deepEqual(useVentexCajonStore.getState().saleDrawer, before);
+});
+
+test("abrir el cajón sin venta es del dueño/admin, no del cajero", () => {
+  assert.equal(canOpenDrawerAtWill(false), true);
+  assert.equal(canOpenDrawerAtWill(true), false);
+});
+
+test("tras una venta, el cajero solo ve el botón para reintentar una apertura fallida", () => {
+  for (const status of ["idle", "skipped", "opening", "opened", "failed", null]) {
+    assert.equal(showDrawerButtonAfterSale(false, status), true, `admin · ${status}`);
+  }
+  assert.equal(showDrawerButtonAfterSale(true, "failed"), true);
+  for (const status of ["idle", "skipped", "opening", "opened", null, undefined]) {
+    assert.equal(showDrawerButtonAfterSale(true, status), false, `cajero · ${status}`);
+  }
 });
