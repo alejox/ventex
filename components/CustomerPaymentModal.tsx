@@ -1,5 +1,6 @@
 "use client";
 
+import { openDrawerForCash } from "@/lib/ventex-cajon-cash";
 import { useState } from "react";
 import { useCustomersStore } from "@/stores/customers.store";
 import {
@@ -65,7 +66,11 @@ export function CustomerPaymentModal({
     if (!onConfirm) setLocalSubmitting(true);
     const ok = await run(parsed, notes || undefined, { paymentMethod: method, clientPaymentId });
     if (!onConfirm) setLocalSubmitting(false);
-    if (ok) onClose();
+    if (ok) {
+      // La plata del abono va al cajón: se abre solo, igual que al vender.
+      if (method === "efectivo") openDrawerForCash();
+      onClose();
+    }
   };
 
   return (

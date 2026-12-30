@@ -332,3 +332,34 @@ test("El modal de éxito se entera de qué pasó con el cajón", async (t) => {
   assert.equal(r.ok, true);
   assert.equal(useVentexCajonStore.getState().saleDrawer.status, "opened");
 });
+
+test("Fuera de una venta (abono, devolución, botón): abre solo si la opción está encendida", async (t) => {
+  const { useVentexCajonStore } = await import("../stores/ventex-cajon.store");
+  const g = globalThis as Record<string, unknown>;
+  const prevStorage = g.localStorage;
+  const prevFetch = g.fetch;
+  const store = new Map<string, string>();
+  g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) };
+  t.after(() => {
+    g.localStorage = prevStorage;
+    g.fetch = prevFetch;
+  });
+  const ids: string[] = [];
+  g.fetch = async (_url: unknown, init: RequestInit) => {
+    ids.push(JSON.parse(String(init.body)).requestId);
+    return Response.json({ ok: true, opened: true });
+  };
+
+  // Apagada (celular del dueño, otro PC): ninguna llamada.
+  assert.equal(await useVentexCajonStore.getState().openForCash(), null);
+  assert.equal(ids.length, 0);
+
+  store.set("ventex.cajonLocal.autoOpen", "1");
+  const before = useVentexCajonStore.getState().saleDrawer;
+  assert.deepEqual(await useVentexCajonStore.getState().openForCash(), { ok: true, duplicate: false });
+  await useVentexCajonStore.getState().openForCash();
+  assert.equal(ids.length, 2);
+  assert.notEqual(ids[0], ids[1], "cada apertura lleva un id nuevo: si no, el programa la daría por repetida");
+  // No pisa el estado del modal de la última venta.
+  assert.deepEqual(useVentexCajonStore.getState().saleDrawer, before);
+});

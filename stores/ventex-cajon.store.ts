@@ -61,6 +61,13 @@ interface VentexCajonState {
    * anterior, lo daría por repetido.
    */
   retry: () => Promise<DrawerAgentResult>;
+  /**
+   * Efectivo que entra o sale FUERA de una venta: un abono, una devolución, un
+   * retiro, o el botón "Cajón" del POS. No toca `saleDrawer` (eso es del modal
+   * de la última venta). null = la opción está apagada en este dispositivo y
+   * no salió ninguna petición.
+   */
+  openForCash: () => Promise<DrawerAgentResult | null>;
 }
 
 const readAutoOpen = (): boolean => {
@@ -148,5 +155,10 @@ export const useVentexCajonStore = create<VentexCajonState>((set, get) => {
       openTracked(crypto.randomUUID(), (id) =>
         cajonService.openCashDrawer(id, { timeoutMs: SALE_RETRY_TIMEOUT_MS }),
       ),
+
+    openForCash: async () => {
+      if (!readAutoOpen()) return null;
+      return cajonService.openCashDrawerForSale(crypto.randomUUID());
+    },
   };
 });

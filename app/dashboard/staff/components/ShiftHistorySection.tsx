@@ -54,6 +54,7 @@ export function ShiftHistorySection({ workers }: { workers: WorkerMember[] }) {
   const shifts = useShiftsStore((s) => s.shifts);
   const loading = useShiftsStore((s) => s.loading);
   const fetchShifts = useShiftsStore((s) => s.fetchShifts);
+  const shiftCredit = useShiftsStore((s) => s.shiftCredit);
 
   const [closingShiftId, setClosingShiftId] = useState<string | null>(null);
 
@@ -138,8 +139,21 @@ export function ShiftHistorySection({ workers }: { workers: WorkerMember[] }) {
       header: "Ventas",
       align: "right",
       className: "text-on-surface tabular-nums",
+      // Lo vendido incluye lo fiado: si el turno fió algo, se dice cuánto de
+      // ese total NO entró a caja (el esperado nunca lo contó).
       cell: (s) =>
-        s.status === "open" ? "—" : `${s.sales_count ?? 0} · ${fmtMoney(s.sales_total ?? 0)}`,
+        s.status === "open" ? (
+          "—"
+        ) : (
+          <>
+            {s.sales_count ?? 0} · {fmtMoney(s.sales_total ?? 0)}
+            {(shiftCredit[s.id] ?? 0) > 0 && (
+              <span className="block text-[11px] font-semibold text-warning whitespace-nowrap">
+                Fiado {fmtMoney(shiftCredit[s.id])}
+              </span>
+            )}
+          </>
+        ),
     },
     {
       header: "Base",

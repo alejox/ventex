@@ -98,3 +98,21 @@ export function creditBySale(
   }
   return out;
 }
+
+/**
+ * Lo fiado agrupado por una clave de la venta (p. ej. el turno). Reparte los
+ * pagos divididos igual que `paymentBreakdown`; los grupos sin fiado no salen.
+ */
+export function creditByGroup<T extends PaidSaleRow>(
+  sales: readonly T[],
+  keyOf: (sale: T) => string | null | undefined,
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const sale of sales) {
+    const key = keyOf(sale);
+    const credit = salePaymentParts(sale)[CREDIT] ?? 0;
+    if (!key || credit <= 0) continue;
+    out[key] = addMoney(out[key] ?? 0, credit);
+  }
+  return out;
+}

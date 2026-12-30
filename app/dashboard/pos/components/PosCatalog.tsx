@@ -91,6 +91,11 @@ interface PosCatalogProps {
   searchRef?: React.RefObject<HTMLInputElement | null>;
   onOpenShift: () => void;
   onOpenWithdrawal: () => void;
+  /**
+   * Abrir el cajón sin vender (dar cambio, guardar un abono). null = este
+   * dispositivo no tiene Ventex Cajón encendido: el botón no existe.
+   */
+  onOpenDrawer?: (() => void) | null;
   openCloseShift: () => void;
   /** Franja entre la barra de búsqueda y las categorías (citas de hoy). */
   topSlot?: React.ReactNode;
@@ -124,6 +129,7 @@ export function PosCatalog({
   searchRef: externalSearchRef,
   onOpenShift,
   onOpenWithdrawal,
+  onOpenDrawer,
   openCloseShift,
   topSlot,
 }: PosCatalogProps) {
@@ -317,6 +323,21 @@ export function PosCatalog({
         </div>
 
         <div className="order-2 flex items-center gap-2 lg:gap-3 w-full lg:w-auto overflow-x-auto scrollbar-hide">
+          {onOpenDrawer && (
+            <button
+              type="button"
+              onClick={onOpenDrawer}
+              className="h-12 px-4 rounded-2xl border border-outline-variant/30 text-sm font-semibold text-on-surface hover:bg-surface-container-low transition-colors shrink-0 flex items-center gap-2"
+              title="Abrir el cajón sin registrar una venta"
+            >
+              <svg fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+                <rect x="2" y="7" width="20" height="13" rx="2" />
+                <path d="M2 12h20" />
+                <path d="M10 16h4" />
+              </svg>
+              Abrir cajón
+            </button>
+          )}
           {usesShifts && currentShift && (
             <>
               <button

@@ -1,5 +1,6 @@
 "use client";
 
+import { openDrawerForCash } from "@/lib/ventex-cajon-cash";
 import React, { useEffect, useState } from "react";
 import { useShiftsStore } from "@/stores/shifts.store";
 import { useExpensesStore } from "@/stores/expenses.store";
@@ -54,6 +55,8 @@ export function WithdrawalModal({ onClose }: { onClose: () => void }) {
     if (!valid) return;
     const ok = await registerWithdrawal(parsed, reason.trim(), kind, kind === "gasto" ? effectiveCategoryId : null);
     if (ok) {
+      // Un retiro saca billetes del cajón: se abre solo.
+      openDrawerForCash();
       notifySuccess(
         "Retiro registrado",
         kind === "gasto"
