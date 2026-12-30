@@ -145,18 +145,13 @@ interface StatementSale {
   credit_amount: number;
 }
 
-interface StatementPayment {
-  created_at: string;
-  amount: number;
-}
-
 export interface StatementInput {
   /** Solo el nombre de pila: el mensaje es un WhatsApp, no una carta. */
   cliente: string;
   negocio: string;
   balance: number;
+  /** Ventas fiadas con lo que se fió en cada una (cualquier orden). */
   sales: StatementSale[];
-  payments: StatementPayment[];
   /**
    * Inyectable para poder testear sin depender de la zona horaria del proceso.
    * El default es el que ve el cliente.
@@ -169,77 +164,86 @@ export interface StatementInput {
 const fechaCorta = (iso: string) =>
   new Date(iso).toLocaleDateString("es-CO", { day: "2-digit", month: "short" });
 
+export interface PendingCreditSale extends StatementSale {
+  /** Lo que sigue debiendo de ESTA venta (menor que `credit_amount` si abonó una parte). */
+  pending: number;
+}
+
 /**
- * Arma una sección del detalle, o nada si no hay qué listar.
+ * Qué fiados siguen sin pagar.
  *
- * Un encabezado seguido de nada le hace creer al cliente que le falta
- * información; se omite entero.
+ * Los abonos no se atan a una venta: bajan el saldo y listo. Para decirle al
+ * cliente QUÉ debe se reparte el saldo como se paga en la práctica, lo más
+ * viejo primero: el saldo queda cubriendo las ventas MÁS RECIENTES, y la más
+ * vieja de ellas puede quedar pagada en parte. Todo lo anterior ya está pago y
+ * no se le vuelve a mostrar.
+ *
+ * Se ordena acá (más nueva primero) en vez de confiar en el orden de entrada.
+ * Se cuenta en centavos para que el último pendiente no quede en $0,01 por un
+ * float.
  */
-function seccion(titulo: string, lineas: string[], sobrantes: number): string[] {
-  if (lineas.length === 0) return [];
-  const cola = sobrantes > 0 ? [`…y ${sobrantes} más.`] : [];
-  return ["", titulo, ...lineas, ...cola];
+export function pendingCreditSales(sales: readonly StatementSale[], balance: number): PendingCreditSale[] {
+  let remaining = Number.isFinite(balance) ? Math.round(balance * 100) : 0;
+  const pending: PendingCreditSale[] = [];
+  const newestFirst = [...sales].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  for (const sale of newestFirst) {
+    if (remaining <= 0) break;
+    const amount = Math.round(sale.credit_amount * 100);
+    if (amount <= 0) continue;
+    const owed = Math.min(amount, remaining);
+    pending.push({ ...sale, pending: owed / 100 });
+    remaining -= owed;
+  }
+  return pending;
 }
 
 /**
  * El estado de cuenta que el negocio le manda al cliente por WhatsApp.
  *
- * Tres decisiones que no son de formato:
+ * Cuatro decisiones que no son de formato:
  *
- * 1. **El aviso interno no está en la firma.** No se puede filtrar por
+ * 1. **Solo lo que debe.** Se listan los fiados que el saldo todavía cubre
+ *    (`pendingCreditSales`), no todo lo que compró fiado ni sus abonos: lo ya
+ *    pagado es historia y en un cobro solo confunde. Ese historial sigue en la
+ *    pantalla de Cuentas por cobrar.
+ * 2. **El aviso interno no está en la firma.** No se puede filtrar por
  *    descuido lo que la función no puede recibir: enterarse de que lo marcaron
  *    "no fiar" por un mensaje automático es la peor versión posible de esa
  *    conversación.
- * 2. **Sin deuda no se manda un cobro.** Al que terminó de pagar se le
- *    confirma que está al día: es un comprobante, y es justo el mensaje que
- *    hace que vuelva a fiar tranquilo. Mostrarle "Debe $0" lee como reclamo.
- * 3. **El detalle se corta.** Un cliente con veinte fiados recibiría un muro
- *    de texto que nadie lee, y el número que importa —el saldo— quedaría
- *    enterrado. Se listan los más recientes y se dice cuántos faltan.
+ * 3. **Sin deuda no se manda un cobro.** Al que terminó de pagar se le
+ *    confirma que está al día, sin listar nada: es un comprobante.
+ * 4. **El detalle se corta.** Con muchos fiados pendientes se listan los más
+ *    recientes y se dice cuántos faltan; el número que importa es el saldo.
  *
  * El saldo se imprime tal como lo tiene la base. Acá no se recalcula sumando
- * el detalle: si alguna vez no coincidieran, el que manda es el saldo, y una
- * cuenta armada a mano en el mensaje taparía justo esa diferencia.
+ * el detalle: si alguna vez no coincidieran, el que manda es el saldo.
  */
 export function renderStatementMessage(input: StatementInput): string {
   const fecha = input.formatDate ?? fechaCorta;
   const formatMoney = (n: number) => formatMoneyIn(n, input.currency);
   const debe = Number.isFinite(input.balance) && input.balance > 0;
 
-  const ventas = input.sales.slice(0, STATEMENT_MAX_LINES).map(
-    (s) => `• #${s.sale_number} · ${fecha(s.created_at)} · ${formatMoney(s.credit_amount)}`,
-  );
-  const abonos = input.payments.slice(0, STATEMENT_MAX_LINES).map(
-    (p) => `• ${fecha(p.created_at)} · ${formatMoney(p.amount)}`,
-  );
+  if (!debe) {
+    return [`Hola ${input.cliente} 👋`, `Tu cuenta en ${input.negocio} está al día. ¡Gracias! 🙌`].join("\n");
+  }
 
-  const encabezado = debe
-    ? [
-        `Hola ${input.cliente} 👋`,
-        `Te paso tu estado de cuenta en ${input.negocio}.`,
-        "",
-        `Saldo pendiente: ${formatMoney(input.balance)}`,
-      ]
-    : [
-        `Hola ${input.cliente} 👋`,
-        `Tu cuenta en ${input.negocio} está al día. ¡Gracias! 🙌`,
-      ];
+  const pendientes = pendingCreditSales(input.sales, input.balance);
+  const lineas = pendientes.slice(0, STATEMENT_MAX_LINES).map((s) => {
+    const parcial = s.pending < s.credit_amount ? ` (te queda ${formatMoney(s.pending)} de ${formatMoney(s.credit_amount)})` : "";
+    const monto = parcial ? "" : ` · ${formatMoney(s.pending)}`;
+    return `• #${s.sale_number} · ${fecha(s.created_at)}${monto}${parcial}`;
+  });
+  const sobrantes = Math.max(0, pendientes.length - STATEMENT_MAX_LINES);
 
   return [
-    ...encabezado,
-    ...seccion(
-      "Se llevó fiado:",
-      ventas,
-      Math.max(0, input.sales.length - STATEMENT_MAX_LINES),
-    ),
-    ...seccion(
-      "Abonos:",
-      abonos,
-      Math.max(0, input.payments.length - STATEMENT_MAX_LINES),
-    ),
-  ]
-    .join("\n")
-    .trim();
+    `Hola ${input.cliente} 👋`,
+    `Te paso tu estado de cuenta en ${input.negocio}.`,
+    "",
+    `Saldo pendiente: ${formatMoney(input.balance)}`,
+    ...(lineas.length > 0
+      ? ["", "Compras pendientes de pago:", ...lineas, ...(sobrantes > 0 ? [`…y ${sobrantes} más.`] : [])]
+      : []),
+  ].join("\n");
 }
 
 // ---- Medio de pago del abono ----------------------------------------------

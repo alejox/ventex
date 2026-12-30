@@ -252,14 +252,14 @@ export default function CreditsPage() {
         </p>
       );
     }
-    // El estado de cuenta se arma con el detalle que ya está en pantalla, así
-    // que el cliente recibe exactamente lo mismo que el dueño está mirando.
+    // El estado de cuenta sale del detalle que ya está en pantalla, pero el
+    // cliente recibe SOLO lo que debe: los fiados que el saldo todavía cubre
+    // (ver `pendingCreditSales`). El historial completo queda acá.
     const texto = renderStatementMessage({
       cliente: c.full_name.split(" ")[0],
       negocio,
       balance: c.credit_balance,
       sales: cuenta.sales,
-      payments: cuenta.payments,
       currency,
     });
     const link = whatsappLink(c.phone, texto);
